@@ -26,13 +26,14 @@ const single = {
 function parts(count: number) {
   return Array.from({ length: count }, (_, index) => ({
     type: 'Bileklik',
-    code: 'TPT-TEST-' + String(index + 1).padStart(3, '0'),
+    code: 'TPT-261202-001-ABCD2345-' + String(index + 1).padStart(3, '0'),
     markCode: 'AK' + String(index + 1).padStart(6, '0'),
     gram: '9,50',
     ayar: '22K',
     color: 'Sarı',
     stone: 'Taşsız Ürün',
-    batchNumber: 'URT-2026-H48-BLK',
+    sira: '7',
+    batchNumber: 'URT-2026-H49-BLK',
   }));
 }
 
@@ -49,6 +50,23 @@ test('dört parça ve on ürün bütün satırlarıyla birer ek sayfaya sığar'
     const pdf = createCertificatePdf({ ...single, parts: parts(count), physicalCount: count }, assets);
     expect(pdf.getNumberOfPages()).toBe(2);
   }
+});
+
+test('kayıtlı ürün fotoğrafı teknik bilgilerle birlikte PDF’ye gömülür', () => {
+  const imagePath = join(process.cwd(), 'public', 'images', 'instagram', 'model-bracelet.jpg');
+  const photo = 'data:image/jpeg;base64,' + readFileSync(imagePath).toString('base64');
+  const pdf = createCertificatePdf({
+    ...single,
+    productionDate: '02.12.2026',
+    certificateDate: '03.12.2026',
+    gram: '9,50',
+    ayar: '22K',
+    goldColor: 'Sarı',
+    batchNumber: 'URT-2026-H49-BLK',
+    sira: '7',
+  }, { ...assets, photo });
+  expect(pdf.getNumberOfPages()).toBe(1);
+  expect(pdf.output()).toContain('/Subtype /Image');
 });
 
 test('uzun politika metni ve büyük ürün listesi gerektiğinde ek sayfa oluşturur', () => {
