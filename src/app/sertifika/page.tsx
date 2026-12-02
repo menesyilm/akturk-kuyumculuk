@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { CheckCircle, Download, LoaderCircle, QrCode, Search, ShieldCheck, XCircle } from 'lucide-react';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocs, getDocsFromServer, limit, query, where } from 'firebase/firestore';
 import { db } from '@/lib/firebaseDb';
 import type { CertificatePart } from '@/lib/certificatePdf';
 import Image from 'next/image';
@@ -34,17 +34,63 @@ interface CertificateRecord {
   warrantyInfo?: string;
   careInstructions?: string;
   warrantyPolicyVersion?: number;
-  certificatePartsJson?: string;
   engravingCodesJson?: string;
-  childProductCodesJson?: string;
   parts?: CertificatePart[];
 }
 
-function parseParts(value?: string): CertificatePart[] {
-  if (!value) return [];
+const PART_FIELDS = ['type', 'code', 'markCode', 'sira', 'gram', 'ayar', 'color', 'stone', 'batchNumber'] as const;
+const CERTIFICATE_TEXT_FIELDS = [
+  'productName', 'image', 'category', 'productType', 'productCode', 'certificateNumber',
+  'certificateDate', 'productionDate', 'certificateStatus', 'goldColor', 'stoneType',
+  'batchNumber', 'warrantyInfo', 'careInstructions', 'engravingCodesJson',
+] as const;
+
+function technicalValue(field: unknown) {
+  if (typeof field === 'string' && field.trim()) return field.trim();
+  if (typeof field === 'number' && Number.isFinite(field)) return String(field);
+  return undefined;
+}
+
+function parseCertificate(id: string, data: Record<string, unknown>): CertificateRecord {
+  const record: CertificateRecord = { id, source: 'certificate', parts: parseParts(data.certificatePartsJson) };
+  for (const key of CERTIFICATE_TEXT_FIELDS) {
+    const field = data[key];
+    if (typeof field === 'string' && field.trim()) record[key] = field;
+  }
+  for (const key of ['gram', 'sira', 'ayar'] as const) record[key] = technicalValue(data[key]);
+  for (const key of ['physicalCount', 'warrantyPolicyVersion'] as const) {
+    const field = data[key];
+    if (typeof field === 'number' && Number.isSafeInteger(field) && field > 0) record[key] = field;
+  }
+  return record;
+}
+
+function isActiveCertificate(record: CertificateRecord | null) {
+  return record?.source === 'certificate' && record.certificateStatus?.toLowerCase() === 'active';
+}
+
+function certificateTitle(record: CertificateRecord) {
+  return record.productName || record.name || record.productType || 'Sertifikalı Ürün';
+}
+
+function parseParts(value: unknown): CertificatePart[] {
+  if (typeof value !== 'string') return [];
   try {
     const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? (parsed as CertificatePart[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item: unknown) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+      const raw = item as Record<string, unknown>;
+      const part: CertificatePart = {};
+      for (const key of PART_FIELDS) {
+        const field = raw[key];
+        if (typeof field === 'string' && field.trim()) part[key] = field.trim();
+        else if ((key === 'gram' || key === 'sira' || key === 'ayar') && typeof field === 'number' && Number.isFinite(field)) {
+          part[key] = String(field);
+        }
+      }
+      return Object.keys(part).length ? [part] : [];
+    });
   } catch {
     return [];
   }
@@ -66,13 +112,16 @@ function displayValue(value?: string | number) {
   return value === undefined || value === null || value === '' ? '—' : String(value);
 }
 
-function inferProductionDate(productCode?: string) {
-  const match = productCode?.match(/^[A-Z]+-(\d{2})(\d{2})(\d{2})-\d{3,}$/i);
+function inferProductionDate(productCode: unknown) {
+  if (typeof productCode !== 'string') return undefined;
+  const match = productCode.match(/^[A-Z]+-(\d{2})(\d{2})(\d{2})-\d{3,}(?:-[A-Z2-9]{8})?$/i);
   if (!match) return undefined;
   const [, year, month, day] = match;
   const monthNumber = Number(month);
   const dayNumber = Number(day);
-  if (monthNumber < 1 || monthNumber > 12 || dayNumber < 1 || dayNumber > 31) return undefined;
+  if (monthNumber < 1 || monthNumber > 12 || dayNumber < 1) return undefined;
+  const daysInMonth = new Date(Date.UTC(2000 + Number(year), monthNumber, 0)).getUTCDate();
+  if (dayNumber > daysInMonth) return undefined;
   return `${day}.${month}.20${year}`;
 }
 
@@ -82,6 +131,7 @@ export function buildVerificationUrl(code: string) {
 
 export default function SertifikaPage() {
   const [productCode, setProductCode] = useState('');
+  const [searchedCode, setSearchedCode] = useState('');
   const [record, setRecord] = useState<CertificateRecord | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -92,17 +142,19 @@ export default function SertifikaPage() {
 
   const performSearch = useCallback(async (rawCode: string) => {
     const normalizedCode = rawCode.trim().toUpperCase();
+    const requestId = ++searchRequestIdRef.current;
+    setSearchedCode(normalizedCode);
+    setRecord(null);
+    setPdfError('');
+    setSearchPerformed(false);
     if (!normalizedCode) {
+      setLoading(false);
       setError('Lütfen ürün, sertifika, takip veya kazıma kodunu giriniz.');
       return;
     }
 
-    const requestId = ++searchRequestIdRef.current;
     setLoading(true);
     setError('');
-    setRecord(null);
-    setPdfError('');
-    setSearchPerformed(false);
 
     try {
       const certificateQuery = query(
@@ -110,18 +162,12 @@ export default function SertifikaPage() {
         where('lookupCodes', 'array-contains', normalizedCode),
         limit(1)
       );
-      const certificateSnapshot = await getDocs(certificateQuery);
+      const certificateSnapshot = await getDocsFromServer(certificateQuery);
       if (requestId !== searchRequestIdRef.current) return;
 
       if (!certificateSnapshot.empty) {
         const certificateDocument = certificateSnapshot.docs[0];
-        const data = certificateDocument.data();
-        setRecord({
-          id: certificateDocument.id,
-          source: 'certificate',
-          ...data,
-          parts: parseParts(data.certificatePartsJson as string | undefined),
-        } as CertificateRecord);
+        setRecord(parseCertificate(certificateDocument.id, certificateDocument.data()));
         setSearchPerformed(true);
         return;
       }
@@ -142,11 +188,11 @@ export default function SertifikaPage() {
       if (catalogMatch) {
         const catalogDocument = catalogMatch.catalogSnapshot.docs[0];
         setRecord({
+          ...catalogDocument.data(),
           id: catalogDocument.id,
           source: 'catalog',
           collectionName: catalogMatch.category,
           category: catalogMatch.category,
-          ...catalogDocument.data(),
         } as CertificateRecord);
         setSearchPerformed(true);
         return;
@@ -177,12 +223,14 @@ export default function SertifikaPage() {
     }
   }, [performSearch]);
 
-  const isCertificateRecord = record?.source === 'certificate';
   const isCatalogRecord = record?.source === 'catalog';
-  const isActive = isCertificateRecord && record?.certificateStatus?.toLowerCase() === 'active';
-  const parts = record?.parts || [];
+  const isActive = isActiveCertificate(record);
+  const parts = record?.source === 'certificate' ? record.parts ?? [] : [];
+  const matchingPartIndex = parts.findIndex((part) => (
+    part.code?.toUpperCase() === searchedCode || part.markCode?.toUpperCase() === searchedCode
+  ));
   const engravingCodes = parseStringArray(record?.engravingCodesJson);
-  const title = record?.productName || record?.name || record?.productType || 'Sertifikalı Ürün';
+  const title = record ? certificateTitle(record) : 'Sertifikalı Ürün';
   const productionDate = record?.productionDate || inferProductionDate(record?.productCode);
 
   const handlePdfDownload = async () => {
@@ -190,37 +238,54 @@ export default function SertifikaPage() {
     setPdfLoading(true);
     setPdfError('');
     const requestId = searchRequestIdRef.current;
+    let freshRecordVerified = false;
 
     try {
-      const verificationCode = record.productCode || record.certificateNumber || productCode;
+      const snapshot = await getDocFromServer(doc(db, 'sertifikalar', record.id));
+      if (requestId !== searchRequestIdRef.current) return;
+      if (!snapshot.exists()) {
+        setRecord(null);
+        setError('Sertifika kaydı artık bulunamıyor.');
+        return;
+      }
+      const fresh = parseCertificate(snapshot.id, snapshot.data());
+      setRecord(fresh);
+      if (!isActiveCertificate(fresh)) return;
+      freshRecordVerified = true;
+
+      const verificationCode = fresh.productCode || fresh.certificateNumber || record.id;
+      const freshParts = fresh.parts || [];
       const { downloadCertificatePdf } = await import('@/lib/certificatePdf');
+      if (requestId !== searchRequestIdRef.current) return;
       await downloadCertificatePdf({
-        title,
+        title: certificateTitle(fresh),
         verificationCode,
         verificationUrl: buildVerificationUrl(verificationCode),
-        productCode: record.productCode,
-        certificateNumber: record.certificateNumber,
-        productionDate,
-        certificateDate: record.certificateDate,
-        batchNumber: record.batchNumber,
-        productType: record.productType || record.category,
-        gram: record.gram,
-        ayar: record.ayar,
-        goldColor: record.goldColor,
-        stoneType: record.stoneType,
-        sira: record.sira,
-        physicalCount: record.physicalCount || parts.length || 1,
-        warrantyPolicyVersion: record.warrantyPolicyVersion,
-        warrantyInfo: record.warrantyInfo,
-        careInstructions: record.careInstructions,
-        engravingCodes,
-        parts,
-        image: record.image,
-      });
+        productCode: fresh.productCode,
+        certificateNumber: fresh.certificateNumber,
+        productionDate: fresh.productionDate || inferProductionDate(fresh.productCode),
+        certificateDate: fresh.certificateDate,
+        batchNumber: fresh.batchNumber,
+        productType: fresh.productType || fresh.category,
+        gram: fresh.gram,
+        ayar: fresh.ayar,
+        goldColor: fresh.goldColor,
+        stoneType: fresh.stoneType,
+        sira: fresh.sira,
+        physicalCount: fresh.physicalCount || freshParts.length || 1,
+        warrantyPolicyVersion: fresh.warrantyPolicyVersion,
+        warrantyInfo: fresh.warrantyInfo,
+        careInstructions: fresh.careInstructions,
+        engravingCodes: parseStringArray(fresh.engravingCodesJson),
+        parts: freshParts,
+        image: fresh.image,
+      }, () => requestId === searchRequestIdRef.current);
     } catch (pdfError) {
       console.error('PDF oluşturma hatası:', pdfError);
       if (requestId === searchRequestIdRef.current) {
-        setPdfError('PDF belgesi oluşturulamadı. Lütfen tekrar deneyiniz.');
+        setPdfError(freshRecordVerified
+          ? 'PDF belgesi oluşturulamadı. Lütfen tekrar deneyiniz.'
+          : 'Sertifikanın güncel durumu doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyiniz.');
       }
     } finally {
       setPdfLoading(false);
@@ -327,6 +392,11 @@ export default function SertifikaPage() {
                         ? 'Ürün kaydı bulundu; ancak bu kodla eşleşen aktif bir sertifika bulunmadı.'
                         : 'Bu belge güncel sistemde aktif değildir. Mağaza ile iletişime geçiniz.'}
                   </p>
+                  {isActive && matchingPartIndex >= 0 && (
+                    <a href={`#sertifika-parca-${matchingPartIndex + 1}`} className="mt-2 inline-flex items-center text-sm font-semibold text-[#2f6b4b] underline underline-offset-4">
+                      Eşleşen ürüne git
+                    </a>
+                  )}
                 </div>
                 </div>
                 {isActive && (
@@ -402,31 +472,51 @@ export default function SertifikaPage() {
               </div>
 
               {parts.length > 0 && (
-                <div className="mt-7">
-                  <h3 className="mb-4 font-serif text-2xl text-[#10211e]">Ürün ve Kod Dökümü</h3>
-                  <div className="overflow-x-auto border border-[#9b8050]/30">
-                    <table className="w-full min-w-[900px] text-sm">
-                      <thead className="bg-[#0a1714] text-white">
-                        <tr>
-                          <th className="p-3 text-left">No</th><th className="p-3 text-left">Ürün</th><th className="p-3 text-left">Takip Kodu</th><th className="p-3 text-left">Kazıma</th><th className="p-3 text-left">Gram / Ayar</th><th className="p-3 text-left">Renk / Taş</th><th className="p-3 text-left">Parti No</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {parts.map((part, index) => (
-                          <tr key={`${part.code || 'part'}-${index}`} className="border-b border-[#9b8050]/20 last:border-0">
-                            <td className="p-3 text-[#10211e]/60">{index + 1}</td>
-                            <td className="p-3 text-[#10211e]/70">{displayValue(part.type)}{part.sira ? ` • Sıra ${part.sira}` : ''}</td>
-                            <td className="p-3 font-semibold text-[#765a2d]">{displayValue(part.code)}</td>
-                            <td className="p-3 font-semibold text-[#765a2d]">{displayValue(part.markCode)}</td>
-                            <td className="p-3 text-[#10211e]/70">{displayValue(part.gram)} gr / {displayValue(part.ayar)}</td>
-                            <td className="p-3 text-[#10211e]/70">{displayValue(part.color)} / {displayValue(part.stone)}</td>
-                            <td className="p-3 text-[#10211e]/70">{displayValue(part.batchNumber)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                <section className="mt-7" aria-labelledby="sertifika-parcalari">
+                  <h3 id="sertifika-parcalari" className="mb-4 font-serif text-2xl text-[#10211e]">Ürün ve Kod Dökümü</h3>
+                  <ol aria-labelledby="sertifika-parcalari" className="grid gap-3 md:grid-cols-2">
+                    {parts.map((part, index) => {
+                      const matched = index === matchingPartIndex;
+                      const codes = [['Takip Kodu', part.code], ['Kazıma Kodu', part.markCode]] as const;
+                      const details = [
+                        ['Gram / Ayar', `${part.gram ? `${part.gram} gr` : '—'} / ${displayValue(part.ayar)}`],
+                        ['Renk / Taş', `${displayValue(part.color)} / ${displayValue(part.stone)}`],
+                        ['Parti No', displayValue(part.batchNumber)],
+                      ];
+
+                      return (
+                        <li
+                          key={`${part.code || 'part'}-${index}`}
+                          id={`sertifika-parca-${index + 1}`}
+                          tabIndex={-1}
+                          className={`min-w-0 scroll-mt-28 border p-4 ${matched ? 'border-[#9b8050] bg-[#fbf5e8]' : 'border-[#9b8050]/30 bg-[#fbfaf7]'}`}
+                        >
+                          <h4 className="text-base font-semibold [overflow-wrap:anywhere]">
+                            {index + 1}. {displayValue(part.type)}{part.sira ? ` · Sıra ${part.sira}` : ''}
+                          </h4>
+                          <dl className="mt-3 space-y-2.5 text-sm">
+                            {codes.map(([label, code]) => (
+                              <div key={label}>
+                                <dt className="text-xs text-[#10211e]/70">{label}</dt>
+                                <dd className="mt-0.5 font-semibold text-[#765a2d] [overflow-wrap:anywhere]">
+                                  {matched && code?.toUpperCase() === searchedCode
+                                    ? <mark className="bg-[#ead7ae] px-1 text-[#10211e]">{code}</mark>
+                                    : displayValue(code)}
+                                </dd>
+                              </div>
+                            ))}
+                            {details.map(([label, value]) => (
+                              <div key={label}>
+                                <dt className="text-xs text-[#10211e]/70">{label}</dt>
+                                <dd className="mt-0.5 [overflow-wrap:anywhere]">{value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </section>
               )}
 
               {(record.warrantyInfo || record.careInstructions) && (

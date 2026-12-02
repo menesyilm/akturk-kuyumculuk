@@ -195,18 +195,21 @@ function drawProduct(pdf: jsPDF, data: CertificatePdfData, photo?: string) {
 }
 
 function drawProductFacts(pdf: jsPDF, data: CertificatePdfData) {
+  const weight = data.gram ? data.gram + ' gr' : undefined;
+  const stoneAndRow = [data.stoneType, data.sira ? 'Sıra ' + data.sira : undefined].filter(Boolean).join('  /  ');
   const facts: [string, string | undefined][] = [
     ['Ürün kodu', data.productCode],
     ['Sertifika numarası', data.certificateNumber],
-    ['Ayar / net gram', value(data.ayar) + (data.gram ? '  /  ' + data.gram + ' gr' : '')],
+    ['Ayar / net gram', [data.ayar, weight].filter(Boolean).join('  /  ')],
     ['Kategori / adet', (data.productType || '-') + '  /  ' + data.physicalCount],
     ['Üretim tarihi', data.productionDate],
     ['Belge tarihi', data.certificateDate],
     ['Üretim parti numarası', data.batchNumber],
     ['Kazıma kodu', data.parts.length ? 'Ürün dökümünde' : data.engravingCodes.join('  /  ')],
     ['Altın rengi', data.goldColor],
-    ['Taş / sıra', data.stoneType ? data.stoneType + (data.sira ? '  /  ' + data.sira : '') : undefined],
+    ['Taş durumu / sıra', stoneAndRow],
   ];
+  letterspaced(pdf, 'ÜRÜN BİLGİLERİ', PAGE.left, 111.5, 8.4);
   for (let index = 0; index < facts.length; index++) {
     const [label, content] = facts[index];
     const x = PAGE.left + (index % 2) * 62;
@@ -285,6 +288,8 @@ function drawVerification(pdf: jsPDF, data: CertificatePdfData) {
   drawQr(pdf, data.verificationUrl, x, 170, 23);
   letterspaced(pdf, 'ÇEVRİMİÇİ DOĞRULAMA', x + 28, 176, 8.3);
   font(pdf, 12, 'title');
+  const codeWidth = pdf.getTextWidth(data.verificationCode);
+  if (codeWidth > 90) pdf.setFontSize(12 * 90 / codeWidth);
   pdf.text(data.verificationCode, x + 28, 182);
   font(pdf, 8.9, 'body', C.brown);
   pdf.text('www.akturkkuyumculuk.com/sertifika', x + 28, 187);
@@ -311,7 +316,7 @@ function drawMainPage(pdf: jsPDF, data: CertificatePdfData, assets: CertificateP
   font(pdf, 32, 'title');
   pdf.text('Ürün Sertifikası', PAGE.left, 48);
   font(pdf, 14.5, 'title', C.gold);
-  pdf.text('Orijinallik ve garanti belgesi', PAGE.left, 55.8);
+  pdf.text('Dijital orijinallik ve garanti belgesi', PAGE.left, 55.8);
   line(pdf, PAGE.left, 61.4, 139);
   diamond(pdf, 139, 61.4, 1);
   pdf.setDrawColor(C.rule);
@@ -353,11 +358,11 @@ function appendPolicies(pdf: jsPDF, data: CertificatePdfData, remaining: PolicyL
 
 const PART_COLUMNS = [
   { label: 'No', width: 12 },
-  { label: 'Ürün', width: 47 },
-  { label: 'Takip kodu', width: 48 },
+  { label: 'Ürün', width: 44 },
+  { label: 'Takip kodu', width: 56 },
   { label: 'Kazıma kodu', width: 31 },
   { label: 'Net gram / ayar', width: 35 },
-  { label: 'Renk / taş', width: 42 },
+  { label: 'Renk / taş', width: 37 },
   { label: 'Parti no', width: 40 },
 ];
 
@@ -485,13 +490,15 @@ async function loadPhoto(src?: string) {
   }
 }
 
-export async function downloadCertificatePdf(data: CertificatePdfData) {
+export async function downloadCertificatePdf(data: CertificatePdfData, isCurrentSearch: () => boolean) {
   const [titleFont, bodyFont, logo, photo] = await Promise.all([
     fetchBytes(FONT_PATH + '/SourceSerif4Display-Semibold.ttf'),
     fetchBytes(FONT_PATH + '/SourceSans3-Regular.ttf'),
     fetchBytes('/icon.png').catch(() => undefined),
     loadPhoto(data.image),
   ]);
+  if (!isCurrentSearch()) return;
+
   const pdf = createCertificatePdf(data, { titleFont: base64(titleFont), bodyFont: base64(bodyFont), logo, photo });
   const filename = 'Akturk-Sertifika-' + data.verificationCode.replace(/[^A-Z0-9_-]/gi, '-') + '.pdf';
   const url = URL.createObjectURL(pdf.output('blob'));
