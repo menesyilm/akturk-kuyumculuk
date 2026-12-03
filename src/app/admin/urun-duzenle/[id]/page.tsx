@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { CldUploadWidget, CloudinaryUploadWidgetResults } from 'next-cloudinary';
 import { doc, getDoc, updateDoc, Timestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { catalogCategories, isCatalogCategory } from '@/lib/catalogAdmin';
 import useAuth from '@/hooks/useAuth';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -13,12 +14,21 @@ interface ProductFormData {
   name: string;
   category: string;
   description?: string;
-  price?: string;
   renk?: string;
   gram?: string;
   ayar?: string;
   sira?: string;
   productCode?: string;
+}
+
+const editableFields = ['description', 'renk', 'gram', 'ayar', 'sira'] as const;
+
+interface LoadedProduct {
+  id: string;
+  collection: string;
+  form: ProductFormData;
+  image: string;
+  image2: string;
 }
 
 export default function EditProduct() {
@@ -33,17 +43,13 @@ export default function EditProduct() {
   });
   const [imageUrl, setImageUrl] = useState<string>('');
   const [imageUrl2, setImageUrl2] = useState<string>('');
-  const [collectionName, setCollectionName] = useState<string>('');
+  const originalRef = useRef<LoadedProduct | null>(null);
+  const savingRef = useRef(false);
   const [loading, setLoading] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [fetchLoading, setFetchLoading] = useState(true);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const categories = [
-    { label: 'Bileklik', value: 'bileklik', collection: 'bileklik' },
-    { label: 'Yüzük ve Küpe', value: 'yuzukvekupe', collection: 'yuzukvekupe' },
-    { label: 'Kolye', value: 'kolye', collection: 'kolye' },
-    { label: 'Set', value: 'set', collection: 'set' },
-  ];
   const renkler = [
     { label: 'Yeşil', value: 'yesil', collection: 'yesil' },
     { label: 'Sarı', value: 'sari', collection: 'sari' },
@@ -56,49 +62,59 @@ export default function EditProduct() {
     { label: '8K', value: '8K', collection: '8K' },
   ];
 
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => router.push('/admin'), 2000);
+    return () => clearTimeout(timer);
+  }, [router, saved]);
+
   // Ürün verilerini yükle
   useEffect(() => {
+    let cancelled = false;
     const fetchProduct = async () => {
       if (!productId) return;
-      
-      // URL'den collection parametresini al
-      const searchParams = new URLSearchParams(window.location.search);
-      const collection = searchParams.get('collection') || 'products';
-      setCollectionName(collection);
-      
+      originalRef.current = null;
+      const collection = new URLSearchParams(window.location.search).get('collection') || 'products';
       try {
+        if (collection !== 'products' && !isCatalogCategory(collection)) throw new Error('Geçersiz ürün koleksiyonu');
         const docRef = doc(db, collection, productId);
         const docSnap = await getDoc(docRef);
+        if (cancelled) return;
         
         if (docSnap.exists()) {
           const data = docSnap.data();
-          setFormData({
-            name: data.name || '',
-            category: data.category || '',
-            description: data.description || '',
-            price: data.price || '',
-            renk: data.renk || '',
-            gram: data.gram || '',
-            ayar: data.ayar || '',
-            sira: data.sira || '',
-            productCode: data.productCode || '',
-          });
-          setImageUrl(data.image || '');
-          setImageUrl2(data.image2 || '');
+          const form = {
+            name: String(data.name ?? ''),
+            category: isCatalogCategory(collection) ? catalogCategories[collection].label : String(data.category ?? ''),
+            description: String(data.description ?? ''),
+            renk: String(data.renk ?? ''),
+            gram: String(data.gram ?? ''),
+            ayar: String(data.ayar ?? ''),
+            sira: String(data.sira ?? ''),
+            productCode: String(data.productCode ?? ''),
+          };
+          const image = typeof data.image === 'string' ? data.image : '';
+          const image2 = typeof data.image2 === 'string' ? data.image2 : '';
+          originalRef.current = { id: productId, collection, form, image, image2 };
+          setFormData(form);
+          setImageUrl(image);
+          setImageUrl2(image2);
         } else {
           setMessage({ type: 'error', text: 'Ürün bulunamadı!' });
         }
       } catch (error) {
+        if (cancelled) return;
         console.error('Ürün yüklenirken hata:', error);
         setMessage({ type: 'error', text: 'Ürün yüklenirken bir hata oluştu!' });
       } finally {
-        setFetchLoading(false);
+        if (!cancelled) setFetchLoading(false);
       }
     };
 
     if (user) {
       fetchProduct();
     }
+    return () => { cancelled = true; };
   }, [productId, user]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -123,59 +139,41 @@ export default function EditProduct() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!imageUrl) {
-      setMessage({ type: 'error', text: 'Lütfen birinci ürün görselini yükleyin!' });
+    if (savingRef.current) return;
+    const original = originalRef.current;
+    if (!original || original.id !== productId) return;
+    if (!imageUrl && !imageUrl2) {
+      setMessage({ type: 'error', text: 'Ürünün en az bir görseli olmalı.' });
       return;
     }
 
-    if (!imageUrl2) {
-      setMessage({ type: 'error', text: 'Lütfen ikinci ürün görselini yükleyin!' });
+    const changes: Record<string, string> = {};
+    for (const field of editableFields) {
+      const value = formData[field] || '';
+      if (value !== original.form[field]) changes[field] = value.trim();
+    }
+    if (imageUrl !== original.image) changes.image = imageUrl;
+    if (imageUrl2 !== original.image2) changes.image2 = imageUrl2;
+    if (Object.keys(changes).length === 0) {
+      setMessage({ type: 'success', text: 'Kaydedilecek değişiklik yok.' });
       return;
     }
 
-    if (!formData.name) {
-      setMessage({ type: 'error', text: 'Ürün adı zorunludur!' });
-      return;
-    }
-
+    savingRef.current = true;
     setLoading(true);
     setMessage(null);
 
     try {
-      // Ürün verisini hazırla
-      const productData: Record<string, unknown> = {
-        name: formData.name,
-        category: formData.category,
-        image: imageUrl,
-        image2: imageUrl2,
-        price: formData.price || '',
-        renk: formData.renk || '',
-        gram: formData.gram || '',
-        ayar: formData.ayar || '',
-        sira: formData.sira || '',
-        productCode: formData.productCode || '',
-        updatedAt: Timestamp.now(),
-      };
-
-      // Açıklama varsa ekle
-      if (formData.description && formData.description.trim() !== '') {
-        productData.description = formData.description;
-      }
-
-      const docRef = doc(db, collectionName, productId);
-      await updateDoc(docRef, productData);
+      const docRef = doc(db, original.collection, original.id);
+      await updateDoc(docRef, { ...changes, updatedAt: Timestamp.now() });
       
       setMessage({ type: 'success', text: 'Ürün başarıyla güncellendi!' });
-      
-      // 2 saniye sonra admin sayfasına yönlendir
-      setTimeout(() => {
-        router.push('/admin');
-      }, 2000);
+      setSaved(true);
     } catch (error) {
       console.error('Ürün güncellenirken hata:', error);
-      setMessage({ type: 'error', text: 'Ürün güncellenirken bir hata oluştu!' });
-    } finally {
+      const forbidden = error && typeof error === 'object' && 'code' in error && error.code === 'permission-denied';
+      setMessage({ type: 'error', text: forbidden ? 'Bu oturumun ürün düzenleme yetkisi yok. Aktürk Firebase yönetici hesabıyla giriş yapın.' : 'Ürün güncellenemedi. Yeniden deneyin.' });
+      savingRef.current = false;
       setLoading(false);
     }
   };
@@ -197,6 +195,7 @@ export default function EditProduct() {
         {/* Mesajlar */}
         {message && (
           <div
+            role={message.type === 'error' ? 'alert' : 'status'}
             className={`mb-4 sm:mb-6 p-3 sm:p-4 shadow-lg text-sm sm:text-base ${
               message.type === 'success'
                 ? 'bg-green-900 text-green-300 border-2 border-green-600'
@@ -233,7 +232,7 @@ export default function EditProduct() {
                       onClick={() => open()}
                       className="px-4 sm:px-5 lg:px-6 py-2 sm:py-2.5 lg:py-3 btn-primary w-full text-xs sm:text-sm lg:text-base"
                     >
-                      1. Görseli Değiştir
+                      {imageUrl ? '1. Görseli Değiştir' : '1. Görseli Yükle'}
                     </button>
                   )}
                 </CldUploadWidget>
@@ -264,7 +263,7 @@ export default function EditProduct() {
             {/* Görsel 2 */}
             <div>
               <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
-                2. Ürün Görseli (Hover Görseli) *
+                2. Ürün Görseli (İsteğe Bağlı)
               </label>
               <div className="flex flex-col items-start space-y-2 sm:space-y-3">
                 <CldUploadWidget
@@ -277,7 +276,7 @@ export default function EditProduct() {
                       onClick={() => open()}
                       className="px-4 sm:px-5 lg:px-6 py-2 sm:py-2.5 lg:py-3 btn-primary w-full text-xs sm:text-sm lg:text-base"
                     >
-                      2. Görseli Değiştir
+                      {imageUrl2 ? '2. Görseli Değiştir' : '2. Görseli Yükle'}
                     </button>
                   )}
                 </CldUploadWidget>
@@ -310,65 +309,60 @@ export default function EditProduct() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
             {/* Ürün Adı */}
             <div className="md:col-span-2">
-              <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
-                Ürün Adı *
+              <label htmlFor="edit-product-name" className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
+                Katalog Başlığı
               </label>
               <input
                 type="text"
+                id="edit-product-name"
                 name="name"
                 value={formData.name}
-                onChange={handleInputChange}
+                readOnly
                 className="w-full px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base text-black border-2 border-brand-light-gray focus:outline-none focus:ring-2 focus:ring-brand-gold focus:border-brand-gold"
-                placeholder="Örn: Altın Harf Yüzük"
-                required
               />
             </div>
 
             {/* Ürün Kodu */}
             <div className="md:col-span-2">
-              <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
-                Ürün Kodu (Sertifika için)
+              <label htmlFor="edit-product-code" className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
+                Ürün Kodu
               </label>
               <input
                 type="text"
+                id="edit-product-code"
                 name="productCode"
                 value={formData.productCode || ''}
-                onChange={handleInputChange}
+                readOnly
                 className="w-full px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base text-black border-2 border-brand-light-gray focus:outline-none focus:ring-2 focus:ring-brand-gold focus:border-brand-gold uppercase"
-                placeholder="Örn: AK-12345"
               />
               <p className="text-xs sm:text-sm text-gray-600 mt-1.5 sm:mt-2">
-                Bu kod, sertifika sayfasında ürün doğrulaması için kullanılacaktır.
+                Katalog araması ve mevcut ürün bağlantısı bu kayıtla korunur.
               </p>
             </div>
 
             {/* Kategori */}
             <div className="md:col-span-2">
-              <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
-                Kategori *
+              <label htmlFor="edit-product-category" className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
+                Kategori
               </label>
-              <select
+              <input
+                type="text"
+                id="edit-product-category"
                 name="category"
                 value={formData.category}
-                onChange={handleInputChange}
+                readOnly
                 className="w-full px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base text-black border-2 border-brand-light-gray focus:outline-none focus:ring-2 focus:ring-brand-gold focus:border-brand-gold"
-                required
-              >
-                {categories.map((cat) => (
-                  <option key={cat.value} value={cat.value}>
-                    {cat.label}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
           
             {/* Açıklama */}
           <div>
-            <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
+              <label htmlFor="edit-product-description" className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
               Ürün Açıklaması
             </label>
             <textarea
+              id="edit-product-description"
               name="description"
               value={formData.description || ''}
               onChange={handleInputChange}
