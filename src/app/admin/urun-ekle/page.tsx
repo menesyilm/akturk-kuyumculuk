@@ -1,44 +1,42 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CldUploadWidget, CloudinaryUploadWidgetResults } from 'next-cloudinary';
-import { collection, addDoc, Timestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { catalogCategories, isCatalogCategory, makeCatalogDraft, saveCatalogDraft, type CatalogDraft } from '@/lib/catalogAdmin';
 import useAuth from '@/hooks/useAuth';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
 
 interface ProductFormData {
-  name: string;
   category: string;
   description?: string;
-  price?: string;
   renk?: string;
   gram?: string;
   ayar?: string;
   sira?: string;
-  productCode?: string;
 }
 
 export default function AdminAddProduct() {
   const { user, loading: authLoading } = useAuth(true); // Authentication gerekli
   const router = useRouter();
   const [formData, setFormData] = useState<ProductFormData>({
-    name: '',
     category: 'yuzukvekupe',
   });
   const [imageUrl, setImageUrl] = useState<string>('');
   const [imageUrl2, setImageUrl2] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const savingRef = useRef(false);
+  const draftRef = useRef<CatalogDraft | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const categories = [
-    { label: 'Bileklik', value: 'bileklik', collection: 'bileklik' },
-    { label: 'Yüzük ve Küpe', value: 'yuzukvekupe', collection: 'yuzukvekupe' },
-    { label: 'Kolye', value: 'kolye', collection: 'kolye' },
-    { label: 'Set', value: 'set', collection: 'set' },
-  ];
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => router.push('/admin'), 2000);
+    return () => clearTimeout(timer);
+  }, [router, saved]);
 
   const renkler = [
     { label: 'Yeşil', value: 'yesil', collection: 'yesil' },
@@ -75,63 +73,38 @@ export default function AdminAddProduct() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+    if (savingRef.current) return;
     if (!imageUrl) {
-      setMessage({ type: 'error', text: 'Lütfen birinci ürün görselini yükleyin!' });
+      setMessage({ type: 'error', text: 'Ana ürün görselini yükleyin.' });
+      return;
+    }
+    if (!isCatalogCategory(formData.category)) {
+      setMessage({ type: 'error', text: 'Geçerli bir kategori seçin.' });
       return;
     }
 
-    if (!imageUrl2) {
-      setMessage({ type: 'error', text: 'Lütfen ikinci ürün görselini yükleyin!' });
-      return;
-    }
-
-    if (!formData.name) {
-      setMessage({ type: 'error', text: 'Ürün adı zorunludur!' });
-      return;
-    }
-
+    savingRef.current = true;
     setLoading(true);
     setMessage(null);
 
     try {
-      // Kategoriye göre collection belirle
-      const categoryObj = categories.find(cat => cat.value === formData.category);
-      const collectionName = categoryObj?.collection || 'products';
-
-      // Ürün verisini hazırla
-      const productData: Record<string, unknown> = {
-        name: formData.name,
-        category: formData.category,
+      if (draftRef.current?.category !== formData.category) draftRef.current = makeCatalogDraft(formData.category);
+      const code = await saveCatalogDraft(db, draftRef.current, {
         image: imageUrl,
-        image2: imageUrl2,
-        price: formData.price || '',
+        ...(imageUrl2 && imageUrl2 !== imageUrl ? { image2: imageUrl2 } : {}),
         renk: formData.renk || '',
         gram: formData.gram || '',
         ayar: formData.ayar || '',
         sira: formData.sira || '',
-        productCode: formData.productCode || '',
-        createdAt: Timestamp.now(),
-        updatedAt: Timestamp.now(),
-      };
-
-      // Açıklama varsa ekle
-      if (formData.description && formData.description.trim() !== '') {
-        productData.description = formData.description;
-      }
-
-      await addDoc(collection(db, collectionName), productData);
-      
-      setMessage({ type: 'success', text: 'Ürün başarıyla eklendi!' });
-      
-      // 2 saniye sonra admin sayfasına yönlendir
-      setTimeout(() => {
-        router.push('/admin');
-      }, 2000);
+        ...(formData.description?.trim() ? { description: formData.description.trim() } : {}),
+      });
+      setMessage({ type: 'success', text: `${code} katalogda kaydedildi.` });
+      setSaved(true);
     } catch (error) {
       console.error('Ürün eklenirken hata:', error);
-      setMessage({ type: 'error', text: 'Ürün eklenirken bir hata oluştu!' });
-    } finally {
+      const forbidden = error && typeof error === 'object' && 'code' in error && error.code === 'permission-denied';
+      setMessage({ type: 'error', text: forbidden ? 'Bu oturumun ürün kaydetme yetkisi yok. Aktürk Firebase yönetici hesabıyla giriş yapın.' : 'Ürün kaydedilemedi. Yeniden deneyin.' });
+      savingRef.current = false;
       setLoading(false);
     }
   };
@@ -153,6 +126,7 @@ export default function AdminAddProduct() {
         {/* Mesajlar */}
         {message && (
           <div
+            role={message.type === 'error' ? 'alert' : 'status'}
             className={`mb-4 sm:mb-6 p-3 sm:p-4 shadow-lg text-sm sm:text-base ${
               message.type === 'success'
                 ? 'bg-green-900 text-green-300 border-2 border-green-600'
@@ -214,7 +188,7 @@ export default function AdminAddProduct() {
             {/* Görsel 2 */}
             <div>
               <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
-                2. Ürün Görseli (Hover Görseli) *
+                2. Ürün Görseli (İsteğe Bağlı)
               </label>
               <div className="flex flex-col items-start space-y-2 sm:space-y-3">
                 <CldUploadWidget
@@ -258,37 +232,27 @@ export default function AdminAddProduct() {
 
           {/* Grid İki Sütun */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-            {/* Ürün Adı */}
             <div className="md:col-span-2">
-              <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
-                Ürün Adı *
-              </label>
-              <input
-                type="text"
-                name="name"
-                value={formData.name}
-                onChange={handleInputChange}
-                className="w-full px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base text-black border-2 border-brand-light-gray focus:outline-none focus:ring-2 focus:ring-brand-gold focus:border-brand-gold"
-                placeholder="Örn: Altın Harf Yüzük"
-                required
-              />
+              <p className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-2">Ürün Kodu</p>
+              <p className="text-sm text-gray-600">Seçtiğiniz kategoriye göre otomatik oluşturulur ve katalog başlığında kullanılır.</p>
             </div>
 
             {/* Kategori */}
             <div className="md:col-span-2">
-              <label className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
+              <label htmlFor="product-category" className="text-md sm:text-lg lg:text-xl xl:text-2xl font-bold text-brand-black mb-3 sm:mb-4 block">
                 Kategori *
               </label>
               <select
+                id="product-category"
                 name="category"
                 value={formData.category}
                 onChange={handleInputChange}
                 className="w-full px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base text-black border-2 border-brand-light-gray focus:outline-none focus:ring-2 focus:ring-brand-gold focus:border-brand-gold"
                 required
               >
-                {categories.map((cat) => (
-                  <option key={cat.value} value={cat.value}>
-                    {cat.label}
+                {Object.entries(catalogCategories).map(([category, metadata]) => (
+                  <option key={category} value={category}>
+                    {metadata.label}
                   </option>
                 ))}
               </select>
