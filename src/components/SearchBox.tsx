@@ -11,7 +11,8 @@ interface Product {
   id: string;
   name: string;
   category: string;
-  image: string;
+  images: string[];
+  productCode?: string;
 }
 
 interface SearchBoxProps {
@@ -33,36 +34,64 @@ function displayCategory(category: string) {
   return categoryLabels[category as keyof typeof categoryLabels] ?? category;
 }
 
-let productCatalogCache: Product[] | null = null;
+function normalizeSearchText(value: string) {
+  return value.toLocaleLowerCase('tr').normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i').trim();
+}
+
+function productCaption(product: Product) {
+  const category = displayCategory(product.category);
+  return product.productCode && product.productCode !== product.name ? `${category} · ${product.productCode}` : category;
+}
+
+function ProductThumbnail({ product, sizes, className }: { product: Product; sizes: string; className: string }) {
+  const [imageIndex, setImageIndex] = useState(0);
+  const source = product.images[imageIndex];
+  if (!source) return null;
+
+  return <Image key={source} src={source} alt={product.name} fill loader={cloudinaryImageLoader} sizes={sizes}
+    className={className} onError={() => setImageIndex((current) => Math.max(current, imageIndex + 1))} />;
+}
+
+const catalogLifetimeMs = 60_000;
+let productCatalogCache: { products: Product[]; loadedAt: number } | null = null;
 let productCatalogRequest: Promise<Product[]> | null = null;
 
 async function loadProductCatalog() {
-  if (productCatalogCache) return productCatalogCache;
   if (productCatalogRequest) return productCatalogRequest;
 
   productCatalogRequest = (async () => {
-    const [{ collection, getDocs }, { db }] = await Promise.all([
+    const [{ collection, getDocsFromServer }, { db }] = await Promise.all([
       import('firebase/firestore'),
       import('@/lib/firebaseDb'),
     ]);
     const categorySnapshots = await Promise.all(
       productCategories.map(async (category) => ({
         category,
-        snapshot: await getDocs(collection(db, category)),
+        snapshot: await getDocsFromServer(collection(db, category)),
       })),
     );
     const products = categorySnapshots.flatMap(({ category, snapshot }) =>
       snapshot.docs.flatMap((document) => {
         const data = document.data();
-        if (typeof data.name !== 'string' || typeof data.image !== 'string') return [];
-        return [{ id: document.id, name: data.name, category, image: data.image }];
+        const productCode = typeof data.productCode === 'string' ? data.productCode.trim() : undefined;
+        const name = (typeof data.name === 'string' && data.name.trim()) || productCode;
+        if (!name) return [];
+        const images = Array.from(new Set([data.image, data.image2].flatMap((image) => (
+          typeof image === 'string' && image.trim() ? [image.trim()] : []
+        ))));
+        return [{
+          id: document.id,
+          name,
+          category,
+          images,
+          productCode,
+        }];
       }),
     );
-    productCatalogCache = products;
+    productCatalogCache = { products, loadedAt: Date.now() };
     return products;
-  })().catch((error) => {
+  })().finally(() => {
     productCatalogRequest = null;
-    throw error;
   });
 
   return productCatalogRequest;
@@ -88,7 +117,7 @@ export default function SearchBox({
 }: SearchBoxProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [allProducts, setAllProducts] = useState<Product[]>(productCatalogCache ?? []);
+  const [allProducts, setAllProducts] = useState<Product[]>(productCatalogCache?.products ?? []);
   const [catalogStatus, setCatalogStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(
     productCatalogCache ? 'ready' : 'idle',
   );
@@ -102,11 +131,12 @@ export default function SearchBox({
   const dialogTitleId = useId();
 
   const searchResults = useMemo(() => {
-    const normalizedQuery = searchQuery.trim().toLocaleLowerCase('tr');
+    const normalizedQuery = normalizeSearchText(searchQuery);
     if (!normalizedQuery) return [];
-    return allProducts.filter((product) =>
-      product.name.toLocaleLowerCase('tr').includes(normalizedQuery)
-    );
+    return allProducts.filter(({ name, productCode }) =>
+      normalizeSearchText(name).includes(normalizedQuery) || (
+        productCode && normalizeSearchText(productCode).includes(normalizedQuery)
+      ));
   }, [searchQuery, allProducts]);
 
   const closeSearch = useCallback(() => {
@@ -115,9 +145,9 @@ export default function SearchBox({
     if (!alwaysOpen) requestAnimationFrame(() => triggerRef.current?.focus());
   }, [alwaysOpen]);
 
-  const ensureProductsLoaded = useCallback(async () => {
-    if (productCatalogCache) {
-      setAllProducts(productCatalogCache);
+  const ensureProductsLoaded = useCallback(async (force = false) => {
+    if (!force && productCatalogCache && Date.now() - productCatalogCache.loadedAt < catalogLifetimeMs) {
+      setAllProducts(productCatalogCache.products);
       setCatalogStatus('ready');
       return;
     }
@@ -134,6 +164,11 @@ export default function SearchBox({
       console.error('Ürünler yüklenirken hata:', error);
     }
   }, []);
+
+  const changeSearchQuery = (value: string) => {
+    setSearchQuery(value);
+    if (value.trim() && catalogStatus !== 'loading' && catalogStatus !== 'error') void ensureProductsLoaded();
+  };
 
   useEffect(() => {
     componentMountedRef.current = true;
@@ -202,6 +237,17 @@ export default function SearchBox({
     onResultClick?.();
   };
 
+  const searchFeedback = (
+    <div className="py-4 px-3 text-center text-sm text-brand-medium-gray">
+      <p role="status">{catalogStatus === 'loading' ? 'Ürünler yükleniyor…' : catalogStatus === 'error' ? 'Ürünler şu anda yüklenemiyor' : 'Ürün bulunamadı'}</p>
+      {catalogStatus !== 'loading' && (
+        <button type="button" onClick={() => void ensureProductsLoaded(true)} className="mt-1 px-3 py-2 underline underline-offset-2">
+          Aramayı yenile
+        </button>
+      )}
+    </div>
+  );
+
   // Desktop Modal
   const desktopModal = (
     <AnimatePresence>
@@ -239,7 +285,7 @@ export default function SearchBox({
                   aria-label="Ürün ara"
                   placeholder="Aramak istediğiniz kelimeyi giriniz..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => changeSearchQuery(e.target.value)}
                   className="w-full py-4 pl-12 pr-12 bg-transparent text-white text-lg focus:outline-none placeholder-brand-medium-gray"
                 />
                 <button type="button" aria-label="Aramayı kapat" onClick={closeSearch} className="absolute right-4 text-brand-medium-gray hover:text-brand-gold transition-colors">
@@ -257,11 +303,7 @@ export default function SearchBox({
                     transition={{ duration: 0.2 }}
                     className="mt-2 bg-brand-black/90 border-2 border-brand-gold max-h-[400px] overflow-y-auto rounded-sm scrollbar-brand"
                   >
-                    {catalogStatus === 'loading' ? (
-                      <p className="text-brand-medium-gray text-center py-6" role="status">Ürünler yükleniyor…</p>
-                    ) : catalogStatus === 'error' ? (
-                      <p className="text-brand-medium-gray text-center py-6" role="status">Ürünler şu anda yüklenemiyor</p>
-                    ) : searchResults.length > 0 ? searchResults.map((product) => (
+                    {searchResults.length > 0 ? searchResults.map((product) => (
                       <Link
                         key={`${product.category}-${product.id}`}
                         href={`/urunler/${product.category}/${product.id}`}
@@ -269,16 +311,14 @@ export default function SearchBox({
                         className="flex items-center gap-4 p-4 hover:bg-brand-gold/10 border-b border-brand-medium-gray/30 last:border-b-0 transition-colors"
                       >
                         <div className="relative w-14 h-14 flex-shrink-0">
-                          <Image src={product.image} alt={product.name} fill loader={cloudinaryImageLoader} sizes="56px" className="object-cover rounded-sm" />
+                          <ProductThumbnail key={JSON.stringify(product.images)} product={product} sizes="56px" className="object-cover rounded-sm" />
                         </div>
                         <div>
                           <p className="text-white font-semibold text-base">{product.name}</p>
-                          <p className="text-brand-gold text-sm uppercase">{displayCategory(product.category)}</p>
+                          <p className="text-brand-gold text-sm uppercase">{productCaption(product)}</p>
                         </div>
                       </Link>
-                    )) : (
-                      <p className="text-brand-medium-gray text-center py-6">Ürün bulunamadı</p>
-                    )}
+                    )) : searchFeedback}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -301,10 +341,7 @@ export default function SearchBox({
             placeholder="Aramak istediğiniz kelimeyi giriniz..."
             value={searchQuery}
             onFocus={() => void ensureProductsLoaded()}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (catalogStatus === 'idle') void ensureProductsLoaded();
-            }}
+            onChange={(e) => changeSearchQuery(e.target.value)}
             className="w-full py-2.5 pl-9 pr-8 bg-transparent text-sm text-white focus:outline-none focus:ring-1 focus:ring-brand-gold placeholder-brand-light-gray"
           />
           {searchQuery && (
@@ -322,11 +359,7 @@ export default function SearchBox({
               transition={{ duration: 0.15 }}
               className="absolute top-full left-0 right-0 mt-1 bg-brand-black border border-brand-gold/60 max-h-[280px] overflow-y-auto z-50 rounded-sm"
             >
-              {catalogStatus === 'loading' ? (
-                <p className="py-4 text-center text-sm text-brand-light-gray" role="status">Ürünler yükleniyor…</p>
-              ) : catalogStatus === 'error' ? (
-                <p className="py-4 text-center text-sm text-brand-light-gray" role="status">Ürünler şu anda yüklenemiyor</p>
-              ) : searchResults.length > 0 ? searchResults.map((product) => (
+              {searchResults.length > 0 ? searchResults.map((product) => (
                 <Link
                   key={`${product.category}-${product.id}`}
                   href={`/urunler/${product.category}/${product.id}`}
@@ -334,16 +367,14 @@ export default function SearchBox({
                   className="flex items-center gap-3 p-2.5 hover:bg-brand-gold/10 border-b border-brand-medium-gray/20 last:border-b-0 transition-colors"
                 >
                   <div className="relative w-10 h-10 flex-shrink-0">
-                    <Image src={product.image} alt={product.name} fill loader={cloudinaryImageLoader} sizes="40px" className="object-cover rounded-sm" />
+                    <ProductThumbnail key={JSON.stringify(product.images)} product={product} sizes="40px" className="object-cover rounded-sm" />
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-white">{product.name}</p>
-                    <p className="text-xs uppercase text-brand-gold">{displayCategory(product.category)}</p>
+                    <p className="text-xs uppercase text-brand-gold">{productCaption(product)}</p>
                   </div>
                 </Link>
-              )) : (
-                <p className="py-4 text-center text-sm text-brand-light-gray">Ürün bulunamadı</p>
-              )}
+              )) : searchFeedback}
             </motion.div>
           )}
         </AnimatePresence>
@@ -369,7 +400,7 @@ export default function SearchBox({
                 aria-label="Ürün ara"
                 placeholder="Ürün ara..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => changeSearchQuery(e.target.value)}
                 className={`${inputWidth} px-4 py-2 pr-10 bg-white text-black border-2 border-brand-medium-gray focus:outline-none focus:ring-2 focus:ring-brand-gold focus:border-brand-gold transition-all placeholder-brand-medium-gray`}
                 autoFocus
               />
@@ -383,19 +414,19 @@ export default function SearchBox({
                       className="flex items-center gap-3 p-3 hover:bg-brand-light-gray/10 border-b border-brand-medium-gray last:border-b-0 transition-colors"
                     >
                       <div className="relative w-10 h-10 flex-shrink-0">
-                        <Image src={product.image} alt={product.name} fill loader={cloudinaryImageLoader} sizes="40px" className="object-cover" />
+                        <ProductThumbnail key={JSON.stringify(product.images)} product={product} sizes="40px" className="object-cover" />
                       </div>
                       <div>
                         <p className="text-brand-black font-semibold text-xs">{product.name}</p>
-                        <p className="text-xs uppercase text-brand-medium-gray">{displayCategory(product.category)}</p>
+                        <p className="text-xs uppercase text-brand-medium-gray">{productCaption(product)}</p>
                       </div>
                     </Link>
                   ))}
                 </div>
               )}
               {searchQuery && searchResults.length === 0 && (
-                <div className="absolute top-full right-0 mt-2 bg-white border-2 border-brand-gold shadow-2xl p-4 z-50 w-64 sm:w-80">
-                  <p className="text-brand-medium-gray text-sm text-center">Ürün bulunamadı</p>
+                <div className="absolute top-full right-0 mt-2 bg-white border-2 border-brand-gold shadow-2xl z-50 w-64 sm:w-80">
+                  {searchFeedback}
                 </div>
               )}
             </motion.div>
