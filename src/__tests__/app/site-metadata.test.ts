@@ -1,9 +1,20 @@
 import robots from '@/app/robots';
 import sitemap from '@/app/sitemap';
+import { listPublicCatalogPaths } from '@/lib/publicCatalog';
+
+jest.mock('next/server', () => ({ connection: jest.fn() }));
+jest.mock('@/lib/publicCatalog', () => ({
+  collectionTitles: { bileklik: 'Bileklik', kolye: 'Kolye', set: 'Set Takım', yuzukvekupe: 'Yüzük ve Küpe' },
+  listPublicCatalogPaths: jest.fn(),
+}));
 
 describe('Site metadata routes', () => {
-  test('sertifika doğrulama sayfası sitemap içinde yer alır', () => {
-    const entries = sitemap();
+  test('sertifika ve ürün adresleri bir koleksiyona erişilemediğinde de sitemap içinde kalır', async () => {
+    jest.mocked(listPublicCatalogPaths).mockImplementation(async (collection) => {
+      if (collection === 'set') throw new Error('Synthetic connection error');
+      return collection === 'kolye' ? [{ path: '/urunler/kolye/akt-kly-001' }] : [];
+    });
+    const entries = await sitemap();
 
     expect(entries).toEqual(
       expect.arrayContaining([
@@ -11,6 +22,7 @@ describe('Site metadata routes', () => {
           url: 'https://www.akturkkuyumculuk.com/sertifika',
           priority: 0.9,
         }),
+        expect.objectContaining({ url: 'https://www.akturkkuyumculuk.com/urunler/kolye/akt-kly-001' }),
       ]),
     );
   });

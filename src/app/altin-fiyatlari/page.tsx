@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { ArrowDown, ArrowUp, Radio } from "lucide-react";
 import { motion } from "framer-motion";
 import { io } from "socket.io-client";
@@ -37,50 +37,49 @@ const MARKET_DEFINITIONS = [
   { code: "PALADYUM", name: "PALADYUM/USD", decimals: 0 },
 ] as const;
 
-interface HaremPrice {
-  code: string;
-  alis: number | string;
-  satis: number | string;
-  kapanis: number | string;
-  tarih?: string;
-  dir?: { alis_dir?: "up" | "down"; satis_dir?: "up" | "down" };
-}
-
 interface PriceChangedMessage {
-  data?: Record<string, HaremPrice>;
-  meta?: { time?: number };
+  data?: Record<string, { alis?: unknown; satis?: unknown; kapanis?: unknown }>;
+  meta?: { time?: unknown };
 }
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
-type PriceFlash = { direction: "up" | "down"; tick: number };
+type MarketCode = (typeof MARKET_DEFINITIONS)[number]["code"];
+type Quote = { buy: number; sell: number; close: number | null; updatedAt: number; receivedAt: number };
+type Quotes = Partial<Record<MarketCode, Quote>>;
+const PRICE_FRESHNESS_MS = 90_000;
 
-function toNumber(value: number | string | undefined) {
-  if (typeof value === "number") return value;
-  if (!value) return 0;
-  const normalized = value.includes(",")
-    ? value.replace(/\./g, "").replace(",", ".")
-    : value;
-  return Number.parseFloat(normalized) || 0;
+function parsePrice(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  let normalized = value;
+  if (typeof normalized === "string") {
+    normalized = normalized.trim();
+    if (/^\d+(?:[.,]\d+)?$/.test(normalized)) normalized = normalized.replace(",", ".");
+    else if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(normalized)) normalized = normalized.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(normalized)) normalized = normalized.replace(/,/g, "");
+    else return null;
+  }
+  const result = Number(normalized);
+  return Number.isFinite(result) && result > 0 ? result : null;
 }
 
-function formatPrice(value: number | string | undefined, decimals: number) {
+function quoteTime(value: unknown, receivedAt: number) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return receivedAt;
+  const sourceTime = value < 10_000_000_000 ? value * 1000 : value;
+  return Math.min(receivedAt, sourceTime);
+}
+
+function formatPrice(value: number, decimals: number) {
   return new Intl.NumberFormat("tr-TR", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
-  }).format(toNumber(value));
-}
-
-function getChange(price?: HaremPrice) {
-  if (!price) return 0;
-  const close = toNumber(price.kapanis);
-  return close > 0 ? ((toNumber(price.satis) - close) / close) * 100 : 0;
+  }).format(value);
 }
 
 export default function AltinFiyatlari() {
-  const [prices, setPrices] = useState<Record<string, HaremPrice>>({});
+  const [prices, setPrices] = useState<Quotes>({});
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-  const [priceFlashes, setPriceFlashes] = useState<Record<string, PriceFlash>>({});
+  const [connectedAt, setConnectedAt] = useState(0);
+  const [clock, setClock] = useState(0);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const dragState = useRef({ active: false, startX: 0, scrollLeft: 0 });
 
@@ -111,27 +110,34 @@ export default function AltinFiyatlari() {
       reconnectionDelayMax: 10_000,
     });
 
-    socket.on("connect", () => setConnectionState("connected"));
+    socket.on("connect", () => {
+      setConnectedAt(Date.now());
+      setConnectionState("connected");
+    });
     socket.on("disconnect", () => setConnectionState("disconnected"));
     socket.on("connect_error", () => setConnectionState("error"));
     socket.on("price_changed", (message: PriceChangedMessage) => {
       if (!message?.data) return;
-      setPrices((current) => ({ ...current, ...message.data }));
-      setPriceFlashes((current) => {
+      const receivedAt = Date.now();
+      const updatedAt = quoteTime(message.meta?.time, receivedAt);
+      const batch: [MarketCode, Quote][] = [];
+      for (const { code } of MARKET_DEFINITIONS) {
+        const price = message.data[code];
+        const buy = parsePrice(price?.alis);
+        const sell = parsePrice(price?.satis);
+        if (buy === null || sell === null) continue;
+        batch.push([code, { buy, sell, close: parsePrice(price?.kapanis), updatedAt, receivedAt }]);
+      }
+      if (batch.length === 0) return;
+      setPrices((current) => {
         const next = { ...current };
-        const tick = Date.now();
-
-        Object.values(message.data ?? {}).forEach((price, index) => {
-          const direction = price.dir?.satis_dir;
-          if (direction === "up" || direction === "down") {
-            next[price.code] = { direction, tick: tick + index };
-          }
-        });
-
+        for (const [code, quote] of batch) {
+          const previous = current[code];
+          if (!previous || quote.updatedAt >= previous.updatedAt) next[code] = quote;
+        }
         return next;
       });
-      const sourceTime = message.meta?.time;
-      setUpdatedAt(sourceTime ? new Date(sourceTime < 10_000_000_000 ? sourceTime * 1000 : sourceTime) : new Date());
+      setClock(receivedAt);
     });
 
     return () => {
@@ -140,11 +146,23 @@ export default function AltinFiyatlari() {
     };
   }, []);
 
-  const status = useMemo(() => {
-    if (connectionState === "connected") return { label: "Canlı", color: "text-emerald-400" };
-    if (connectionState === "connecting") return { label: "Bağlanıyor", color: "text-amber-400" };
-    return { label: "Bağlantı kesildi · yeniden deneniyor", color: "text-red-400" };
-  }, [connectionState]);
+  useEffect(() => {
+    const expiry = Math.min(...Object.values(prices).map(({ updatedAt }) => updatedAt + PRICE_FRESHNESS_MS).filter((time) => time > clock));
+    if (!Number.isFinite(expiry)) return;
+    const timer = window.setTimeout(() => setClock(Date.now()), Math.max(1, expiry - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [clock, prices]);
+
+  const isFresh = (quote: Quote) => connectionState === "connected" && quote.receivedAt >= connectedAt
+    && clock - quote.updatedAt < PRICE_FRESHNESS_MS;
+  const quotes = Object.values(prices);
+  const updatedAt = Math.max(0, ...quotes.map((quote) => quote.updatedAt));
+  const live = quotes.some(isFresh);
+  const status = live
+    ? { label: "Canlı", color: "text-emerald-400" }
+    : connectionState === "connected" || connectionState === "connecting"
+      ? { label: updatedAt ? "Güncel fiyat bekleniyor" : connectionState === "connecting" ? "Bağlanıyor" : "İlk fiyat bekleniyor", color: "text-amber-400" }
+      : { label: "Bağlantı kesildi · yeniden deneniyor", color: "text-red-400" };
 
   return (
     <div className="min-h-screen bg-[#f4f0e8] pb-20 text-[#10211e] lg:pb-28">
@@ -169,13 +187,13 @@ export default function AltinFiyatlari() {
             <h2 className="text-[0.67rem] font-bold uppercase tracking-[0.22em] text-[#d7bd7c]">
               Canlı fiyat tablosu
             </h2>
-            <div className="flex items-center gap-2 text-[10px] sm:gap-3 sm:text-xs lg:text-sm">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] sm:gap-3 sm:text-xs lg:text-sm" role="status">
               <span className={`flex items-center gap-1.5 font-semibold ${status.color}`}>
-                <Radio className={connectionState === "connected" ? "h-4 w-4 animate-pulse" : "h-4 w-4"} />
+                <Radio aria-hidden="true" className={live ? "h-4 w-4 motion-safe:animate-pulse" : "h-4 w-4"} />
                 {status.label}
               </span>
               <span className="text-brand-medium-gray">
-                {updatedAt ? `Son güncelleme: ${updatedAt.toLocaleTimeString("tr-TR")}` : "Veri bekleniyor"}
+                {updatedAt ? `Son veri: ${new Date(updatedAt).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Istanbul" })}` : ""}
               </span>
             </div>
           </div>
@@ -199,55 +217,39 @@ export default function AltinFiyatlari() {
               <div className="divide-y divide-brand-medium-gray/30">
                 {MARKET_DEFINITIONS.map((definition) => {
                   const price = prices[definition.code];
-                  const change = getChange(price);
-                  const isUp = change >= 0;
-                  const flash = priceFlashes[definition.code];
-                  const rowStartColor = "rgba(62, 62, 62, 1)";
+                  const change = price?.close ? (price.sell - price.close) / price.close : null;
+                  const fresh = price && isFresh(price);
+                  const trendClass = change === null || change === 0
+                    ? "text-brand-medium-gray"
+                    : change > 0 ? "text-emerald-400" : "text-red-400";
 
                   return (
-                    <motion.div
-                      key={`${definition.code}-${flash?.tick ?? 0}`}
-                      initial={{ backgroundColor: rowStartColor }}
-                      animate={{
-                        backgroundColor: flash
-                          ? [rowStartColor, "rgba(62, 62, 62, 1)"]
-                          : "rgba(62, 62, 62, 1)",
-                      }}
-                      transition={flash
-                        ? { duration: 1.2, ease: "easeOut" }
-                        : { duration: 0 }}
-                      className="isolate grid grid-cols-[150px_1fr_1fr_0.8fr] items-center gap-3 px-3 py-3 hover:bg-brand-gold/5 sm:grid-cols-[190px_1fr_1fr_0.8fr] sm:px-4 sm:py-4 lg:grid-cols-[1.4fr_1fr_1fr_0.8fr]"
+                    <div
+                      key={definition.code}
+                      className="isolate grid grid-cols-[150px_1fr_1fr_0.8fr] items-center gap-3 bg-[#3e3e3e] px-3 py-3 sm:grid-cols-[190px_1fr_1fr_0.8fr] sm:px-4 sm:py-4 lg:grid-cols-[1.4fr_1fr_1fr_0.8fr]"
                     >
-                      <motion.div
-                        initial={{ backgroundColor: rowStartColor }}
-                        animate={{
-                          backgroundColor: flash
-                            ? [rowStartColor, "rgba(62, 62, 62, 1)"]
-                            : "rgba(62, 62, 62, 1)",
-                        }}
-                        transition={flash
-                          ? { duration: 1.2, ease: "easeOut" }
-                          : { duration: 0 }}
-                        className="sticky left-0 z-40 -my-3 -ml-3 flex h-[calc(100%+1.5rem)] flex-col justify-center border-r-2 border-brand-dark-gray pl-3 shadow-[6px_0_10px_rgba(0,0,0,0.28)] sm:-my-4 sm:-ml-4 sm:h-[calc(100%+2rem)] sm:pl-4"
+                      <div
+                        className="sticky left-0 z-40 -my-3 -ml-3 flex h-[calc(100%+1.5rem)] flex-col justify-center border-r-2 border-brand-dark-gray bg-[#3e3e3e] pl-3 shadow-[6px_0_10px_rgba(0,0,0,0.28)] sm:-my-4 sm:-ml-4 sm:h-[calc(100%+2rem)] sm:pl-4"
                       >
                         <div className="text-xs font-bold text-brand-light-gray sm:text-sm lg:text-base">{definition.name}</div>
-                        <div className="text-xs text-brand-medium-gray">{definition.code}</div>
-                      </motion.div>
-                      <div className="text-right font-mono text-xs text-brand-light-gray sm:text-sm lg:text-base">
-                        {price ? formatPrice(price.alis, definition.decimals) : "—"}
+                        <div className="text-xs text-brand-medium-gray">{definition.code}{price && !fresh ? " · Son bilinen" : ""}</div>
                       </div>
-                      <div className="text-right font-mono text-xs text-brand-light-gray sm:text-sm lg:text-base">
-                        {price ? formatPrice(price.satis, definition.decimals) : "—"}
+                      <div className={`text-right font-mono text-xs sm:text-sm lg:text-base ${fresh ? "text-brand-light-gray" : "text-brand-medium-gray"}`}>
+                        {price ? formatPrice(price.buy, definition.decimals) : "—"}
                       </div>
-                      <div className={`flex items-center justify-end gap-1 text-xs font-semibold sm:text-sm lg:text-base ${isUp ? "text-emerald-400" : "text-red-400"}`}>
-                        {price ? (
+                      <div className={`text-right font-mono text-xs sm:text-sm lg:text-base ${fresh ? "text-brand-light-gray" : "text-brand-medium-gray"}`}>
+                        {price ? formatPrice(price.sell, definition.decimals) : "—"}
+                      </div>
+                      <div className={`flex items-center justify-end gap-1 text-xs font-semibold sm:text-sm lg:text-base ${fresh ? trendClass : "text-brand-medium-gray"}`}>
+                        {change !== null ? (
                           <>
-                            {isUp ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}
-                            %{change.toFixed(2)}
+                            {change > 0 && <ArrowUp aria-hidden="true" className="h-4 w-4" />}
+                            {change < 0 && <ArrowDown aria-hidden="true" className="h-4 w-4" />}
+                            {new Intl.NumberFormat("tr-TR", { style: "percent", maximumFractionDigits: 2 }).format(change)}
                           </>
                         ) : "—"}
                       </div>
-                    </motion.div>
+                    </div>
                   );
                 })}
               </div>

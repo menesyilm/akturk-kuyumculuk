@@ -5,49 +5,38 @@ import Image, { type ImageProps } from 'next/image';
 import cloudinaryImageLoader from '@/lib/cloudinaryImageLoader';
 
 interface ImageWithLoaderProps extends ImageProps {
-  loaderClassName?: string;
+  showPlaceholder?: boolean;
 }
 
-export default function ImageWithLoader({
-  alt,
-  className = '',
-  loaderClassName = '',
-  onLoad,
-  src,
-  style,
-  ...props
-}: ImageWithLoaderProps) {
-  const imageKey = typeof src === 'string' ? src : JSON.stringify(src);
-
-  return (
-    <ImageWithLoaderContent
-      key={imageKey}
-      {...props}
-      alt={alt}
-      className={className}
-      loaderClassName={loaderClassName}
-      onLoad={onLoad}
-      src={src}
-      style={style}
-    />
-  );
+export default function ImageWithLoader(props: ImageWithLoaderProps) {
+  const imageKey = typeof props.src === 'string' ? props.src : JSON.stringify(props.src);
+  return <ImageWithLoaderContent key={imageKey} {...props} />;
 }
 
 function ImageWithLoaderContent({
   alt,
   className = '',
-  loaderClassName = '',
+  showPlaceholder = true,
+  onError,
   onLoad,
   src,
   style,
   ...props
 }: ImageWithLoaderProps) {
-  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
+
+  if (!src || status === 'failed') {
+    return showPlaceholder ? (
+      <p className="absolute inset-0 grid place-items-center bg-[#ded5c8] px-4 text-center text-sm text-[#10211e]" role="status">
+        Görsel yüklenemedi.
+      </p>
+    ) : null;
+  }
 
   return (
     <>
-      {!loaded && (
-        <div className={`absolute inset-0 z-10 flex items-center justify-center bg-brand-black ${loaderClassName}`}>
+      {showPlaceholder && status === 'loading' && (
+        <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center bg-brand-black">
           <div className="h-9 w-9 animate-spin rounded-full border-4 border-brand-gold/30 border-t-brand-gold" />
         </div>
       )}
@@ -58,10 +47,14 @@ function ImageWithLoaderContent({
         loader={cloudinaryImageLoader}
         src={src}
         className={className}
-        style={{ ...style, opacity: loaded ? style?.opacity : 0 }}
+        style={{ ...style, opacity: status === 'loaded' ? style?.opacity : 0 }}
         onLoad={(event) => {
-          setLoaded(true);
+          setStatus('loaded');
           onLoad?.(event);
+        }}
+        onError={(event) => {
+          setStatus('failed');
+          onError?.(event);
         }}
       />
     </>

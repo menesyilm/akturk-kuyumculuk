@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { isStaffEmail } from '@/lib/staffAccount';
 import { useRouter, usePathname } from 'next/navigation';
 
 export default function useAuth(requireAuthentication: boolean = false) {
@@ -13,15 +14,11 @@ export default function useAuth(requireAuthentication: boolean = false) {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        setUser(user);
-        setLoading(false);
-      } else {
-        setUser(null);
-        setLoading(false);
-        if (requireAuthentication && pathname !== '/giris') {
-          router.replace('/giris');
-        }
+      const staff = user && isStaffEmail(user.email) ? user : null;
+      setUser(staff);
+      setLoading(false);
+      if (!staff && requireAuthentication && pathname !== '/giris') {
+        router.replace('/giris');
       }
     });
 

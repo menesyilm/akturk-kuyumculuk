@@ -13,11 +13,7 @@ const customJestConfig = {
 
     setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
 
-    // Altın fiyatları sayfasını sonradan dolduracağımız için testini şimdilik ignore ediyoruz.
-    testPathIgnorePatterns: [
-        '<rootDir>/node_modules/',
-        '<rootDir>/src/__tests__/app/altin-fiyatlari/page.test.tsx'
-    ],
+    testPathIgnorePatterns: ['<rootDir>/node_modules/'],
 };
 
 export default createJestConfig(customJestConfig);

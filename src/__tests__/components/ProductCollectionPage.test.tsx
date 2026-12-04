@@ -10,7 +10,7 @@ jest.mock('firebase/firestore', () => ({
 }));
 jest.mock('@/components/ImageWithLoader', () => ({
   __esModule: true,
-  default: ({ alt }: { alt: string }) => <div role="img" aria-label={alt} />,
+  default: ({ alt, className }: { alt: string; className: string }) => <div role="img" aria-label={alt} className={className} />,
 }));
 jest.mock('framer-motion', () => ({
   motion: {
@@ -61,7 +61,19 @@ describe('ProductCollectionPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /yeniden dene/i }));
 
     expect(await screen.findByRole('heading', { name: 'Hasır Bileklik' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Hasır Bileklik' })).not.toHaveClass('group-hover:opacity-0');
     await waitFor(() => expect(mockedGetDocs).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('offers a necklace-specific enquiry when there are no listed necklaces', async () => {
+    jest.mocked(getDocs).mockResolvedValue({ docs: [] } as never);
+
+    render(<ProductCollectionPage collectionName="kolye" title="Kolye" description="Hasır kolyeler." />);
+
+    const enquiryLink = await screen.findByRole('link', { name: /kolye modellerini sorun/i });
+    const url = new URL(enquiryLink.getAttribute('href') || '');
+    expect(url.hostname).toBe('wa.me');
+    expect(url.searchParams.get('text')).toMatch(/hasır kolye modelleriniz/i);
   });
 });

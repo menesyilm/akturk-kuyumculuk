@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { signInWithEmailAndPassword } from 'firebase/auth';
+import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { isStaffEmail } from '@/lib/staffAccount';
 import { useRouter } from 'next/navigation';
 import { onAuthStateChanged } from 'firebase/auth';
 import Link from 'next/link';
@@ -18,9 +19,8 @@ export default function LoginPage() {
   // Kullanıcı zaten giriş yapmışsa admin paneline yönlendir
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        // Kullanıcı giriş yapmış, admin paneline yönlendir
-        router.push('/admin');
+      if (user && isStaffEmail(user.email)) {
+        router.replace('/admin');
       } else {
         // Kullanıcı giriş yapmamış, login sayfasında kal
         setCheckingAuth(false);
@@ -36,9 +36,13 @@ export default function LoginPage() {
     setError('');
 
     try {
-      await signInWithEmailAndPassword(auth, email, password);
-      // Başarılı giriş - admin sayfasına yönlendir
-      router.push('/admin');
+      const { user } = await signInWithEmailAndPassword(auth, email, password);
+      if (!isStaffEmail(user.email)) {
+        await signOut(auth);
+        setError('Bu hesabın yönetim paneline erişim yetkisi yok.');
+        return;
+      }
+      router.replace('/admin');
     } catch (err) {
       const error = err as { code?: string };
       console.error('Giriş hatası:', err);

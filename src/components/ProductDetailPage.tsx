@@ -3,36 +3,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { doc, getDoc, Timestamp } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { ArrowLeft, Expand, MessageCircle, X } from 'lucide-react';
 import { db } from '@/lib/firebaseDb';
 import ImageWithLoader from '@/components/ImageWithLoader';
-
-interface Product {
-  id: string;
-  name: string;
-  description?: string;
-  image: string;
-  image2?: string;
-  category?: string;
-  createdAt?: Timestamp;
-  renk?: string;
-  gram?: string;
-  ayar?: string;
-  sira?: string;
-  productCode?: string;
-}
+import { getWhatsAppEnquiryLink } from '@/lib/whatsApp';
+import type { CatalogCollection, CatalogProduct } from '@/lib/publicCatalog';
 
 interface ProductDetailPageProps {
-  collectionName: 'bileklik' | 'kolye' | 'set' | 'yuzukvekupe';
+  collectionName: CatalogCollection;
   collectionTitle: string;
+  initialProduct?: CatalogProduct;
 }
 
-export default function ProductDetailPage({ collectionName, collectionTitle }: ProductDetailPageProps) {
-  const params = useParams();
+export default function ProductDetailPage({ collectionName, collectionTitle, initialProduct }: ProductDetailPageProps) {
+  const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const [product, setProduct] = useState<Product | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [fallbackProduct, setFallbackProduct] = useState<CatalogProduct | null>(null);
+  const [loading, setLoading] = useState(!initialProduct);
+  const product = initialProduct ?? fallbackProduct;
   const [loadError, setLoadError] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -50,26 +39,32 @@ export default function ProductDetailPage({ collectionName, collectionTitle }: P
   }, []);
 
   useEffect(() => {
+    if (initialProduct || !id) return;
+    let active = true;
     const fetchProduct = async () => {
       setLoading(true);
       setLoadError(false);
       try {
-        const productDoc = await getDoc(doc(db, collectionName, params.id as string));
+        const productDoc = await getDoc(doc(db, collectionName, id));
+        if (!active) return;
         if (!productDoc.exists()) {
           router.push(`/urunler/${collectionName}`);
           return;
         }
-        setProduct({ id: productDoc.id, ...productDoc.data() } as Product);
+        const data = productDoc.data();
+        setFallbackProduct({ ...data, id: productDoc.id, name: data.name || data.productCode || productDoc.id } as CatalogProduct);
       } catch (error) {
+        if (!active) return;
         console.error('Ürün yüklenirken hata:', error);
         setLoadError(true);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
-    if (params.id) fetchProduct();
-  }, [collectionName, params.id, retryKey, router]);
+    fetchProduct();
+    return () => { active = false; };
+  }, [collectionName, id, initialProduct, retryKey, router]);
 
   useEffect(() => {
     if (!lightboxImage) return;
@@ -121,7 +116,14 @@ export default function ProductDetailPage({ collectionName, collectionTitle }: P
 
   if (!product) return null;
 
-  const images = [product.image, product.image2].filter(Boolean) as string[];
+  const images = [...new Set([product.image, product.image2].filter((image): image is string => !!image))];
+  const imageSizes = images.length > 1
+    ? '(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 30vw'
+    : '(max-width: 1023px) 100vw, 57vw';
+  const productUrl = `https://www.akturkkuyumculuk.com/urunler/${collectionName}/${encodeURIComponent(id)}`;
+  const separateProductCode = product.productCode && product.productCode !== product.name ? product.productCode : undefined;
+  const productReference = separateProductCode ? `${product.name} (${separateProductCode})` : product.name;
+  const enquiryUrl = getWhatsAppEnquiryLink(`Merhaba, ${productReference} hakkında fiyat ve bilgi almak istiyorum.\n${productUrl}`);
   const details = [
     ['Kategori', product.category || collectionTitle],
     ['Renk', product.renk],
@@ -133,31 +135,36 @@ export default function ProductDetailPage({ collectionName, collectionTitle }: P
   return (
     <div className="min-h-screen bg-[#f4f0e8] px-5 pb-24 pt-10 text-[#10211e] sm:px-9 sm:pb-32 lg:px-14 lg:pb-40 lg:pt-16">
       <div className="mx-auto max-w-[96rem]">
-        <Link href={`/urunler/${collectionName}`} className="mb-8 inline-flex items-center gap-3 text-sm font-bold uppercase tracking-[0.12em] text-[#765a2d] sm:mb-12">
+        <Link href={`/urunler/${collectionName}`} className="mb-6 inline-flex min-h-11 items-center gap-3 text-sm font-bold uppercase tracking-[0.12em] text-[#765a2d] sm:mb-12">
           <ArrowLeft aria-hidden="true" className="h-4 w-4" /> {collectionTitle} Koleksiyonuna Dön
         </Link>
 
-        <div className="grid gap-12 lg:grid-cols-[1.15fr_0.85fr] lg:gap-16 xl:gap-24">
-          <div className={`grid gap-3 sm:gap-5 ${images.length > 1 ? 'sm:grid-cols-2' : ''}`}>
+        <div className="grid gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:grid-rows-[auto_1fr] lg:gap-x-16 xl:gap-x-24">
+          <header className="lg:col-start-2 lg:row-start-1">
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#876d3e]">{collectionTitle} Koleksiyonu</p>
+            <h1 className="mt-4 font-serif text-[2.6rem] leading-[1.02] tracking-[-0.035em] sm:text-6xl">{product.name}</h1>
+            {separateProductCode && <p className="mt-4 text-xs font-semibold uppercase tracking-[0.14em] text-[#10211e]/72">Ürün kodu · {separateProductCode}</p>}
+            <a href={enquiryUrl} target="_blank" rel="noopener noreferrer" className="mt-6 inline-flex min-h-13 w-full items-center justify-center gap-3 bg-[#0a1714] px-7 py-3.5 text-sm font-bold uppercase tracking-[0.12em] text-[#f4f0e8] transition-colors hover:bg-[#8b6d39]">
+              <MessageCircle aria-hidden="true" className="h-4 w-4" /> Fiyat ve Bilgi Alın
+            </a>
+            <p className="mt-3 text-center text-sm leading-6 text-[#10211e]/72">El yapımı ürünlerde gram ve fiyat ürüne göre değişebilir.</p>
+          </header>
+
+          <div className={`grid gap-3 self-start sm:gap-5 lg:col-start-1 lg:row-span-2 lg:row-start-1 ${images.length > 1 ? 'sm:grid-cols-2' : ''}`}>
             {images.map((image, index) => (
               <button key={image} type="button" onClick={() => openLightbox(image)} className="group relative aspect-[4/5] overflow-hidden bg-[#ded5c8] text-left" aria-label={`${product.name} ${index + 1}. görselini büyüt`}>
-                <ImageWithLoader src={image} alt={`${product.name} - ${index + 1}`} fill sizes="(max-width: 1023px) 100vw, 38vw" className="object-cover transition-transform duration-[900ms] group-hover:scale-[1.02]" />
-                <span className="absolute bottom-4 right-4 grid h-10 w-10 place-items-center bg-[#f4f0e8]/92 text-[#10211e] opacity-0 transition-opacity group-hover:opacity-100">
+                <ImageWithLoader src={image} alt={`${product.name} - ${index + 1}`} fill sizes={imageSizes} className="object-cover transition-transform duration-[900ms] group-hover:scale-[1.02]" />
+                <span className="absolute bottom-4 right-4 grid h-10 w-10 place-items-center bg-[#f4f0e8]/92 text-[#10211e] opacity-0 transition-opacity group-focus-visible:opacity-100 group-hover:opacity-100">
                   <Expand aria-hidden="true" className="h-4 w-4" />
                 </span>
               </button>
             ))}
           </div>
 
-          <aside className="lg:sticky lg:top-32 lg:self-start">
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#876d3e]">{collectionTitle} Koleksiyonu</p>
-            <h1 className="mt-5 font-serif text-[3rem] leading-[1.02] tracking-[-0.035em] sm:text-6xl">{product.name}</h1>
-            {product.productCode && <p className="mt-5 text-xs font-semibold uppercase tracking-[0.14em] text-[#10211e]/65">Ürün kodu · {product.productCode}</p>}
-
-            {product.description && <p className="mt-8 border-t border-[#9b8050]/28 pt-7 text-[0.98rem] leading-8 text-[#10211e]/60">{product.description}</p>}
-
+          <div className="lg:col-start-2 lg:row-start-2">
+            {product.description && <p className="border-t border-[#9b8050]/28 pt-7 text-[0.98rem] leading-8 text-[#10211e]/72">{product.description}</p>}
             {details.length > 0 && (
-              <dl className="mt-8 border-y border-[#9b8050]/28">
+              <dl className={`${product.description ? 'mt-8 ' : ''}border-y border-[#9b8050]/28`}>
                 {details.map(([label, value]) => (
                   <div key={label} className="grid grid-cols-[0.42fr_0.58fr] border-b border-[#9b8050]/20 py-4 last:border-b-0">
                     <dt className="text-xs font-bold uppercase tracking-[0.14em] text-[#10211e]/65">{label}</dt>
@@ -166,14 +173,7 @@ export default function ProductDetailPage({ collectionName, collectionTitle }: P
                 ))}
               </dl>
             )}
-
-            <div className="mt-9">
-              <a href="https://wa.me/905312831934" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-13 w-full items-center justify-center gap-3 bg-[#0a1714] px-7 py-3.5 text-sm font-bold uppercase tracking-[0.12em] text-[#f4f0e8] transition-colors hover:bg-[#8b6d39]">
-                <MessageCircle aria-hidden="true" className="h-4 w-4" /> Fiyat ve Bilgi Alın
-              </a>
-              <p className="mt-4 text-center text-sm leading-6 text-[#10211e]/65">El yapımı ürünlerde gram ve fiyat ürüne göre değişebilir.</p>
-            </div>
-          </aside>
+          </div>
         </div>
       </div>
 
