@@ -19,6 +19,7 @@ function ImageWithLoaderContent({
   showPlaceholder = true,
   onError,
   onLoad,
+  loader,
   src,
   style,
   ...props
@@ -33,6 +34,8 @@ function ImageWithLoaderContent({
     ) : null;
   }
 
+  const useCloudinary = typeof src === 'string'
+    && src.startsWith('https://res.cloudinary.com/dyhd8ltve/image/upload/');
   return (
     <>
       {showPlaceholder && status === 'loading' && (
@@ -43,8 +46,7 @@ function ImageWithLoaderContent({
       <Image
         {...props}
         alt={alt}
-        unoptimized={false}
-        loader={cloudinaryImageLoader}
+        loader={loader ?? (useCloudinary ? cloudinaryImageLoader : undefined)}
         src={src}
         className={className}
         style={{ ...style, opacity: status === 'loaded' ? style?.opacity : 0 }}

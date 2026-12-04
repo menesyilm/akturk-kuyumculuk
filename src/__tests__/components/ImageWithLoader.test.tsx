@@ -12,7 +12,9 @@ test('replaces a broken image with a readable message and loads the next source 
 
   rerender(<ImageWithLoader alt="Klasik Kolye" src="/replacement.jpg" width={300} height={500} />);
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  expect(screen.getByAltText('Klasik Kolye')).toHaveAttribute('src', expect.stringMatching(/\/replacement\.jpg$/));
+  const image = screen.getByAltText('Klasik Kolye');
+  const url = new URL(image.getAttribute('src') ?? '', 'https://example.invalid');
+  expect(url.searchParams.get('url')).toBe('/replacement.jpg');
 });
 
 test('does not cover a primary photo when the optional alternate photo fails', () => {
