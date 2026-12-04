@@ -19,7 +19,8 @@ describe('Home Page', () => {
   test('renders the focused hero and a single primary collection action', () => {
     render(<Home />);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/güvenle takılır,\s*nesillerce aktarılır\./i);
-    expect(screen.getByRole('link', { name: 'Koleksiyonları Keşfedin' })).toHaveAttribute('href', '/urunler/bileklik');
+    expect(screen.getByRole('link', { name: 'Koleksiyonları Keşfedin' })).toHaveAttribute('href', '#koleksiyonlar');
+    expect(screen.getByRole('region', { name: 'Aynı miras, farklı ifadeler.' })).toHaveAttribute('id', 'koleksiyonlar');
     expect(screen.queryByRole('link', { name: 'Sertifika Doğrula' })).not.toBeInTheDocument();
   });
 

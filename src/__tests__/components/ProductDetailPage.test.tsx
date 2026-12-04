@@ -26,6 +26,7 @@ const productSnapshot = {
     name: 'Klasik Hasır Bileklik',
     image: 'https://example.com/bileklik.jpg',
     description: 'El işçiliği ürün.',
+    productCode: 'BLK-001',
   }),
 };
 
@@ -88,5 +89,22 @@ describe('ProductDetailPage', () => {
     await waitFor(() => expect(mockedGetDoc).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  test('puts the title and model-specific enquiry before the gallery in reading order', async () => {
+    jest.mocked(getDoc).mockResolvedValue(productSnapshot as never);
+
+    render(<ProductDetailPage collectionName="bileklik" collectionTitle="Bileklik" />);
+
+    const title = await screen.findByRole('heading', { name: 'Klasik Hasır Bileklik' });
+    const enquiry = screen.getByRole('link', { name: /fiyat ve bilgi alın/i });
+    const gallery = screen.getByRole('button', { name: /1\. görselini büyüt/i });
+    expect(title.compareDocumentPosition(enquiry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(enquiry.compareDocumentPosition(gallery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const url = new URL(enquiry.getAttribute('href') || '');
+    expect(url.hostname).toBe('wa.me');
+    expect(url.searchParams.get('text')).toContain('Klasik Hasır Bileklik (BLK-001)');
+    expect(url.searchParams.get('text')).toContain('https://www.akturkkuyumculuk.com/urunler/bileklik/urun-1');
   });
 });

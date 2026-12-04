@@ -71,7 +71,7 @@ export default function Home() {
           </p>
           <div className="mt-8 flex flex-col items-center gap-4 sm:flex-row sm:gap-3">
             <Link
-              href="/urunler/bileklik"
+              href="#koleksiyonlar"
               className="inline-flex min-h-12 min-w-56 items-center justify-center bg-[#f8f5ee] px-7 py-3 text-sm font-semibold tracking-[0.02em] text-[#0a1714] transition-colors hover:bg-white"
             >
               Koleksiyonları Keşfedin
@@ -105,14 +105,14 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="px-5 py-24 sm:px-9 sm:py-32 lg:px-14 lg:py-40">
+      <section id="koleksiyonlar" aria-labelledby="koleksiyonlar-baslik" className="scroll-mt-20 px-5 py-24 sm:px-9 sm:py-32 lg:px-14 lg:py-40">
         <div className="mx-auto max-w-[96rem]">
           <div className="mb-16 flex flex-col gap-6 border-b border-[#9b8050]/30 pb-8 sm:mb-24 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#876d3e]">Koleksiyonlar</p>
-              <h2 className="mt-4 font-serif text-5xl tracking-[-0.035em] sm:text-6xl">Aynı miras, farklı ifadeler.</h2>
+              <h2 id="koleksiyonlar-baslik" className="mt-4 font-serif text-5xl tracking-[-0.035em] sm:text-6xl">Aynı miras, farklı ifadeler.</h2>
             </div>
-            <p className="max-w-md text-sm leading-7 text-[#10211e]/56">Trabzon hasırının bileklikten set takıma uzanan farklı biçimleri.</p>
+            <p className="max-w-md text-sm leading-7 text-[#10211e]/72">Trabzon hasırının bileklikten set takıma uzanan farklı biçimleri.</p>
           </div>
 
           <div className="grid gap-x-6 gap-y-20 lg:grid-cols-12 lg:gap-x-8 lg:gap-y-28">
@@ -137,7 +137,7 @@ export default function Home() {
                 <div className="mt-6 border-b border-[#9b8050]/28 pb-6">
                   <div className="max-w-xl">
                     <h3 className="font-serif text-[2rem] leading-none tracking-[-0.025em] sm:text-[2.5rem]">{collection.name}</h3>
-                    <p className="mt-3 max-w-md text-sm leading-6 text-[#10211e]/55">{collection.line}</p>
+                    <p className="mt-3 max-w-md text-sm leading-6 text-[#10211e]/72">{collection.line}</p>
                   </div>
                 </div>
               </Link>

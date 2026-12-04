@@ -1,5 +1,9 @@
-import ProductDetailPage from '@/components/ProductDetailPage';
+import CatalogProductRoute, { catalogProductMetadata, type CatalogRouteProps } from '@/components/CatalogProductRoute';
 
-export default function Page() {
-  return <ProductDetailPage collectionName="bileklik" collectionTitle="Bileklik" />;
+export function generateMetadata(props: CatalogRouteProps) {
+  return catalogProductMetadata('bileklik', props);
+}
+
+export default function Page(props: CatalogRouteProps) {
+  return <CatalogProductRoute collection="bileklik" {...props} />;
 }

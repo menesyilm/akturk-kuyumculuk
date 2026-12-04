@@ -7,6 +7,7 @@ import { collection, getDocs } from 'firebase/firestore';
 import { ArrowUpRight } from 'lucide-react';
 import { db } from '@/lib/firebaseDb';
 import ImageWithLoader from '@/components/ImageWithLoader';
+import { getWhatsAppEnquiryLink } from '@/lib/whatsApp';
 
 type SortOption = 'recommended' | 'name-asc' | 'name-desc';
 
@@ -108,10 +109,21 @@ export default function ProductCollectionPage({ collectionName, title, descripti
             </div>
           ) : sortedProducts.length === 0 ? (
             <div className="border-y border-[#9b8050]/25 py-24 text-center">
-              <p className="font-serif text-3xl">Bu koleksiyona yakında yeni parçalar eklenecek.</p>
-              <Link href="/iletisim" className="mt-7 inline-flex items-center gap-3 text-sm font-bold uppercase tracking-[0.12em] text-[#765a2d]">
-                Bilgi Alın <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
-              </Link>
+              {collectionName === 'kolye' ? (
+                <>
+                  <p className="font-serif text-3xl">Hasır kolye modellerini bize sorun.</p>
+                  <a href={getWhatsAppEnquiryLink('Merhaba, hasır kolye modelleriniz ve ölçü seçenekleri hakkında bilgi almak istiyorum.')} target="_blank" rel="noopener noreferrer" className="mt-7 inline-flex min-h-11 items-center gap-3 text-sm font-bold uppercase tracking-[0.12em] text-[#765a2d]">
+                    WhatsApp’tan Kolye Modellerini Sorun <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+                  </a>
+                </>
+              ) : (
+                <>
+                  <p className="font-serif text-3xl">Bu koleksiyona yakında yeni parçalar eklenecek.</p>
+                  <Link href="/iletisim" className="mt-7 inline-flex min-h-11 items-center gap-3 text-sm font-bold uppercase tracking-[0.12em] text-[#765a2d]">
+                    Bilgi Alın <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+                  </Link>
+                </>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-x-4 gap-y-12 md:grid-cols-3 lg:grid-cols-4 lg:gap-x-6 lg:gap-y-16">
@@ -126,21 +138,19 @@ export default function ProductCollectionPage({ collectionName, title, descripti
                   <Link href={`/urunler/${collectionName}/${product.id}`} className="group block">
                     <div className="relative aspect-[4/5] overflow-hidden bg-[#ded5c8]">
                       <ImageWithLoader
-                        src={product.image}
+                        src={product.image || product.image2 || ''}
                         alt={product.name}
                         fill
                         sizes="(max-width: 767px) 50vw, (max-width: 1023px) 33vw, 25vw"
-                        unoptimized
-                        className="object-cover transition-all duration-[900ms] ease-out group-hover:scale-[1.025] group-hover:opacity-0"
+                        className="object-cover transition-transform duration-[900ms] ease-out group-hover:scale-[1.025]"
                       />
-                      {product.image2 && (
+                      {product.image && product.image2 && product.image !== product.image2 && (
                         <ImageWithLoader
                           src={product.image2}
-                          alt={`${product.name} ikinci görünüm`}
+                          alt=""
                           fill
                           sizes="(max-width: 767px) 50vw, (max-width: 1023px) 33vw, 25vw"
-                          unoptimized
-                          loaderClassName="opacity-0 group-hover:opacity-100"
+                          showPlaceholder={false}
                           className="object-cover opacity-0 transition-all duration-[900ms] ease-out group-hover:scale-[1.025] group-hover:opacity-100"
                         />
                       )}
