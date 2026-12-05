@@ -61,7 +61,7 @@ Bu komut adımları sırayla çalıştırır: özel anahtar taraması, Firestore
 ### Güvenlik
 
 - `.env.local` ve özel anahtarlar GitHub'a yüklenmez.
-- `.env.example` yalnızca tarayıcı uygulamasında zaten kullanılan herkese açık Firebase kimliklerini ve Cloudinary yükleme ayarını içerir.
+- `.env.example` tarayıcının kullandığı ayarları ve sunucunun kimlik federasyonu için gereken boş değişkenleri gösterir.
 - `CLOUDINARY_API_SECRET`, özel API anahtarları ve parolalar kaynak koduna veya `NEXT_PUBLIC_*` değişkenlerine eklenmemelidir.
 - Firestore yazma işlemleri yalnızca `kuyumculukakturk@gmail.com` yönetici hesabına açıktır.
 - Çevrimiçi sertifika kayıtlarında müşteri, iletişim, ödeme ve satış tutarı bilgileri tutulmaz.
@@ -69,6 +69,10 @@ Bu komut adımları sırayla çalıştırır: özel anahtar taraması, Firestore
 ### Sertifika Doğrulama
 
 `/sertifika` sayfası ürün kodu, sertifika numarası, alt ürün kodu veya kazıma koduyla sorgulama yapar. Doğrulanmış kayıtlarda teknik ürün bilgileri, ürün görseli, QR doğrulama bağlantısı ve indirilebilir PDF sertifika sunulur. Set ve toptan satış belgelerinde her fiziksel ürün kendi takip ve kazıma koduyla listelenir.
+
+`GET /api/sertifika?code=…` veritabanına Vercel ve Google Cloud kimlik federasyonu üzerinden bağlanır. Vercel’in sunucu ortamında `CERTIFICATE_GCP_IDENTITY_PROVIDER` değerini `projects/PROJE_NUMARASI/locations/global/workloadIdentityPools/HAVUZ/providers/SAĞLAYICI` biçiminde ve `CERTIFICATE_GCP_SERVICE_ACCOUNT` değerini hizmet hesabının e-postası olarak tanımlayın. Google sağlayıcısı yalnızca bu Vercel projesinin üretim kimliğini kabul etmeli ve varsayılan Google hedef kitlesini kullanmalıdır. Hizmet hesabının varsayılan Firestore veritabanında `datastore.entities.get` ve `datastore.entities.list` izinlerine ihtiyacı vardır. [Vercel ve Google Cloud kimlik federasyonu](https://vercel.com/docs/oidc/gcp)
+
+Canlıya geçerken önce üretim ayarlarıyla bir Vercel dağıtımı hazırlayın ve özel alan adını bağlamadan tekli, set, toptan ve iptal edilmiş örnekleri doğrulayın. Ürün kodu, sertifika numarası, takip ve kazıma kodu ile PDF indirmeyi kontrol edin. Vercel yayını ana alan adına geçip aynı kontrolleri tamamladıktan sonra `firestore.rules` dosyasını yayımlayın. Bu dosyayı yayımladıktan sonra eski Vercel sürümüne dönmek gerekirse önce önceki Firestore kuralını geri yükleyin.
 
 ### Renk Paledi | Color Palette
 <img width="1918" height="518" alt="image" src="https://github.com/user-attachments/assets/119a93b3-1da7-49da-85b8-05e556666f68" />

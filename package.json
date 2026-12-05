@@ -17,8 +17,10 @@
     "check": "npm run security:secrets && npm run verify:firestore-rules && npm run lint && npm test -- --runInBand && npm run build"
   },
   "dependencies": {
+    "@vercel/oidc": "5.0.1",
     "firebase": "^12.15.0",
     "framer-motion": "^12.40.0",
+    "google-auth-library": "11.3.4",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",

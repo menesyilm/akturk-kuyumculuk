@@ -3,109 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { CheckCircle, Download, LoaderCircle, QrCode, Search, ShieldCheck, XCircle } from 'lucide-react';
-import { collection, doc, getDocFromServer, getDocs, getDocsFromServer, limit, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '@/lib/firebaseDb';
-import type { CertificatePart } from '@/lib/certificatePdf';
+import { lookupCertificate } from '@/lib/certificateLookup';
+import type { CertificateRecord } from '@/lib/certificateRecord';
 import Image from 'next/image';
 import Link from 'next/link';
 
 const CERTIFICATE_VERIFICATION_ORIGIN = 'https://www.akturkkuyumculuk.com';
-interface CertificateRecord {
-  id: string;
-  source: 'certificate' | 'catalog';
-  collectionName?: string;
-  name?: string;
-  productName?: string;
-  image?: string;
-  category?: string;
-  productType?: string;
-  productCode?: string;
-  certificateNumber?: string;
-  certificateDate?: string;
-  productionDate?: string;
-  certificateStatus?: string;
-  physicalCount?: number;
-  gram?: string;
-  ayar?: string;
-  goldColor?: string;
-  stoneType?: string;
-  batchNumber?: string;
-  sira?: string;
-  warrantyInfo?: string;
-  careInstructions?: string;
-  warrantyPolicyVersion?: number;
-  engravingCodesJson?: string;
-  parts?: CertificatePart[];
-}
-
-const PART_FIELDS = ['type', 'code', 'markCode', 'sira', 'gram', 'ayar', 'color', 'stone', 'batchNumber'] as const;
-const CERTIFICATE_TEXT_FIELDS = [
-  'productName', 'image', 'category', 'productType', 'productCode', 'certificateNumber',
-  'certificateDate', 'productionDate', 'certificateStatus', 'goldColor', 'stoneType',
-  'batchNumber', 'warrantyInfo', 'careInstructions', 'engravingCodesJson',
-] as const;
-
-function technicalValue(field: unknown) {
-  if (typeof field === 'string' && field.trim()) return field.trim();
-  if (typeof field === 'number' && Number.isFinite(field)) return String(field);
-  return undefined;
-}
-
-function parseCertificate(id: string, data: Record<string, unknown>): CertificateRecord {
-  const record: CertificateRecord = { id, source: 'certificate', parts: parseParts(data.certificatePartsJson) };
-  for (const key of CERTIFICATE_TEXT_FIELDS) {
-    const field = data[key];
-    if (typeof field === 'string' && field.trim()) record[key] = field;
-  }
-  for (const key of ['gram', 'sira', 'ayar'] as const) record[key] = technicalValue(data[key]);
-  for (const key of ['physicalCount', 'warrantyPolicyVersion'] as const) {
-    const field = data[key];
-    if (typeof field === 'number' && Number.isSafeInteger(field) && field > 0) record[key] = field;
-  }
-  return record;
-}
-
 function isActiveCertificate(record: CertificateRecord | null) {
   return record?.source === 'certificate' && record.certificateStatus?.toLowerCase() === 'active';
 }
 
 function certificateTitle(record: CertificateRecord) {
   return record.productName || record.name || record.productType || 'Sertifikalı Ürün';
-}
-
-function parseParts(value: unknown): CertificatePart[] {
-  if (typeof value !== 'string') return [];
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((item: unknown) => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
-      const raw = item as Record<string, unknown>;
-      const part: CertificatePart = {};
-      for (const key of PART_FIELDS) {
-        const field = raw[key];
-        if (typeof field === 'string' && field.trim()) part[key] = field.trim();
-        else if ((key === 'gram' || key === 'sira' || key === 'ayar') && typeof field === 'number' && Number.isFinite(field)) {
-          part[key] = String(field);
-        }
-      }
-      return Object.keys(part).length ? [part] : [];
-    });
-  } catch {
-    return [];
-  }
-}
-
-function parseStringArray(value?: string): string[] {
-  if (!value) return [];
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-      : [];
-  } catch {
-    return [];
-  }
 }
 
 function displayValue(value?: string | number) {
@@ -157,17 +68,11 @@ export default function SertifikaPage() {
     setError('');
 
     try {
-      const certificateQuery = query(
-        collection(db, 'sertifikalar'),
-        where('lookupCodes', 'array-contains', normalizedCode),
-        limit(1)
-      );
-      const certificateSnapshot = await getDocsFromServer(certificateQuery);
+      const certificate = await lookupCertificate(normalizedCode);
       if (requestId !== searchRequestIdRef.current) return;
 
-      if (!certificateSnapshot.empty) {
-        const certificateDocument = certificateSnapshot.docs[0];
-        setRecord(parseCertificate(certificateDocument.id, certificateDocument.data()));
+      if (certificate) {
+        setRecord(certificate);
         setSearchPerformed(true);
         return;
       }
@@ -229,7 +134,7 @@ export default function SertifikaPage() {
   const matchingPartIndex = parts.findIndex((part) => (
     part.code?.toUpperCase() === searchedCode || part.markCode?.toUpperCase() === searchedCode
   ));
-  const engravingCodes = parseStringArray(record?.engravingCodesJson);
+  const engravingCodes = record?.engravingCodes ?? [];
   const title = record ? certificateTitle(record) : 'Sertifikalı Ürün';
   const productionDate = record?.productionDate || inferProductionDate(record?.productCode);
 
@@ -241,14 +146,14 @@ export default function SertifikaPage() {
     let freshRecordVerified = false;
 
     try {
-      const snapshot = await getDocFromServer(doc(db, 'sertifikalar', record.id));
+      const fresh = await lookupCertificate(searchedCode);
       if (requestId !== searchRequestIdRef.current) return;
-      if (!snapshot.exists()) {
+      if (!fresh || fresh.id !== record.id || fresh.productCode !== record.productCode
+        || fresh.certificateNumber !== record.certificateNumber) {
         setRecord(null);
-        setError('Sertifika kaydı artık bulunamıyor.');
+        setError('Sertifika kaydı değişti. Doğrulama kodunu yeniden sorgulayınız.');
         return;
       }
-      const fresh = parseCertificate(snapshot.id, snapshot.data());
       setRecord(fresh);
       if (!isActiveCertificate(fresh)) return;
       freshRecordVerified = true;
@@ -276,7 +181,7 @@ export default function SertifikaPage() {
         warrantyPolicyVersion: fresh.warrantyPolicyVersion,
         warrantyInfo: fresh.warrantyInfo,
         careInstructions: fresh.careInstructions,
-        engravingCodes: parseStringArray(fresh.engravingCodesJson),
+        engravingCodes: fresh.engravingCodes ?? [],
         parts: freshParts,
         image: fresh.image,
       }, () => requestId === searchRequestIdRef.current);
