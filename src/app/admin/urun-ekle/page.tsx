@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { CldUploadWidget, CloudinaryUploadWidgetResults } from 'next-cloudinary';
+import ProductImageUpload from '@/components/admin/ProductImageUpload';
+import useProductImageUpload from '@/hooks/useProductImageUpload';
 import { db } from '@/lib/firebase';
 import { catalogCategories, isCatalogCategory, makeCatalogDraft, saveCatalogDraft, type CatalogDraft } from '@/lib/catalogAdmin';
 import useAuth from '@/hooks/useAuth';
@@ -21,6 +22,7 @@ interface ProductFormData {
 export default function AdminAddProduct() {
   const { user, loading: authLoading } = useAuth(true); // Authentication gerekli
   const router = useRouter();
+  const { start: startUpload, busy: uploading } = useProductImageUpload(user);
   const [formData, setFormData] = useState<ProductFormData>({
     category: 'yuzukvekupe',
   });
@@ -59,21 +61,18 @@ export default function AdminAddProduct() {
     }));
   };
 
-  const handleImageUpload = (result: CloudinaryUploadWidgetResults) => {
-    // @ts-expect-error Cloudinary widget result types are partial; info.secure_url exists when success
-    setImageUrl(result.info.secure_url as string);
-    setMessage({ type: 'success', text: 'İlk görsel başarıyla yüklendi!' });
-  };
-
-  const handleImageUpload2 = (result: CloudinaryUploadWidgetResults) => {
-    // @ts-expect-error Cloudinary widget result types are partial; info.secure_url exists when success
-    setImageUrl2(result.info.secure_url as string);
-    setMessage({ type: 'success', text: 'İkinci görsel başarıyla yüklendi!' });
+  const upload = (file: File, slot: 1 | 2) => {
+    if (savingRef.current) return;
+    setMessage(null);
+    void startUpload(file, (url) => {
+      (slot === 1 ? setImageUrl : setImageUrl2)(url);
+      setMessage({ type: 'success', text: slot === 1 ? 'İlk görsel yüklendi.' : 'İkinci görsel yüklendi.' });
+    }, (text) => setMessage({ type: 'error', text }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingRef.current) return;
+    if (savingRef.current || uploading) return;
     if (!imageUrl) {
       setMessage({ type: 'error', text: 'Ana ürün görselini yükleyin.' });
       return;
@@ -147,20 +146,11 @@ export default function AdminAddProduct() {
                 1. Ürün Görseli (Ana Görsel) *
               </label>
               <div className="flex flex-col items-start space-y-2 sm:space-y-3">
-                <CldUploadWidget
-                  uploadPreset={process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET}
-                  onSuccess={handleImageUpload}
-                >
-                  {({ open }) => (
-                    <button
-                      type="button"
-                      onClick={() => open()}
-                      className="px-4 sm:px-5 lg:px-6 py-2 sm:py-2.5 lg:py-3 btn-primary w-full text-xs sm:text-sm lg:text-base"
-                    >
-                      1. Görseli Yükle
-                    </button>
-                  )}
-                </CldUploadWidget>
+                <ProductImageUpload
+                  label={uploading ? 'Fotoğraf yükleniyor…' : '1. Görseli Yükle'}
+                  disabled={loading || saved || uploading}
+                  onSelect={(file) => upload(file, 1)}
+                />
                 
                 {imageUrl && (
                   <div className="relative w-full h-25 sm:h-30 lg:h-40 xl:h-48">
@@ -173,6 +163,7 @@ export default function AdminAddProduct() {
                     <button
                       type="button"
                       onClick={() => setImageUrl('')}
+                      disabled={loading || saved || uploading}
                       className="absolute -top-2 -right-2 bg-red-600 text-white rounded-full w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center hover:bg-red-700 shadow-lg font-bold text-sm sm:text-base"
                     >
                       ×
@@ -191,20 +182,11 @@ export default function AdminAddProduct() {
                 2. Ürün Görseli (İsteğe Bağlı)
               </label>
               <div className="flex flex-col items-start space-y-2 sm:space-y-3">
-                <CldUploadWidget
-                  uploadPreset={process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET}
-                  onSuccess={handleImageUpload2}
-                >
-                  {({ open }) => (
-                    <button
-                      type="button"
-                      onClick={() => open()}
-                      className="px-4 sm:px-5 lg:px-6 py-2 sm:py-2.5 lg:py-3 btn-primary w-full text-xs sm:text-sm lg:text-base"
-                    >
-                      2. Görseli Yükle
-                    </button>
-                  )}
-                </CldUploadWidget>
+                <ProductImageUpload
+                  label={uploading ? 'Fotoğraf yükleniyor…' : '2. Görseli Yükle'}
+                  disabled={loading || saved || uploading}
+                  onSelect={(file) => upload(file, 2)}
+                />
                 
                 {imageUrl2 && (
                   <div className="relative w-full h-25 sm:h-30 lg:h-40 xl:h-48">
@@ -217,6 +199,7 @@ export default function AdminAddProduct() {
                     <button
                       type="button"
                       onClick={() => setImageUrl2('')}
+                      disabled={loading || saved || uploading}
                       className="absolute -top-2 -right-2 bg-red-600 text-white rounded-full w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center hover:bg-red-700 shadow-lg font-bold text-sm sm:text-base"
                     >
                       ×
@@ -361,7 +344,7 @@ export default function AdminAddProduct() {
             </Link>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || uploading}
                 className="px-4 sm:px-5 lg:px-6 py-2 sm:py-2.5 lg:py-3 btn-primary text-sm sm:text-base lg:text-lg font-bold text-center"
               >
               {loading ? 'Ekleniyor...' : 'Ürün Ekle'}

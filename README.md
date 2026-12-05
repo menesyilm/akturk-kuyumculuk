@@ -61,10 +61,16 @@ Bu komut adımları sırayla çalıştırır: özel anahtar taraması, Firestore
 ### Güvenlik
 
 - `.env.local` ve özel anahtarlar GitHub'a yüklenmez.
-- `.env.example` tarayıcının kullandığı ayarları ve sunucunun kimlik federasyonu için gereken boş değişkenleri gösterir.
+- `.env.example` tarayıcının kullandığı ayarları ve sunucuda doldurulacak değişkenleri gösterir.
 - `CLOUDINARY_API_SECRET`, özel API anahtarları ve parolalar kaynak koduna veya `NEXT_PUBLIC_*` değişkenlerine eklenmemelidir.
 - Firestore yazma işlemleri yalnızca `kuyumculukakturk@gmail.com` yönetici hesabına açıktır.
 - Çevrimiçi sertifika kayıtlarında müşteri, iletişim, ödeme ve satış tutarı bilgileri tutulmaz.
+
+### Ürün fotoğrafı yükleme
+
+Web yönetimi ve masaüstü uygulaması aynı imzalama servisini kullanır. Vercel'in üretim ayarlarında `IMAGE_UPLOAD_STAFF_UID`, Firebase Authentication'daki yetkili kullanıcının kimliği olmalıdır. Cloudinary bağlantısı için yalnız sunucuda `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` ve ortamın klasör moduna göre `CLOUDINARY_UPLOAD_FOLDER_MODE` (`fixed` veya `dynamic`) değerlerini ayarlayın. Yüklemeler `akturk-guvenli-gorseller` klasörüne gider. Bu klasör için yazma izni olan bir Cloudinary anahtarı kullanın. [Cloudinary imzalı yükleme rehberi](https://cloudinary.com/documentation/authentication_signatures)
+
+Canlı geçişte ana alan adı atanmamış üretim dağıtımında yetkili ve yetkisiz istekleri kontrol edin. Yayın sonrası masaüstü yüklemesini doğrulayın. Web paneli ve masaüstü sürümleri birlikte doğrulandıktan sonra eski imzasız yükleme ayarını kapatın.
 
 ### Sertifika Doğrulama
 
