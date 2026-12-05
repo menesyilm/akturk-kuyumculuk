@@ -57,16 +57,10 @@ service cloud.firestore {
       allow write: if isStaff();
     }
 
-    // Public certificate verification exposes technical data only. Firestore
-    // read rules cannot redact fields, so the public collection is kept on an
-    // allow-listed technical schema at write time. Lookup queries must also
-    // request at most one result. Certificate writes remain staff-only.
+    // Publish this policy after the website's server-side lookup is verified.
+    // The website returns projected fields through its read-only IAM identity.
     match /sertifikalar/{certificateId} {
-      allow get: if isStaff()
-        || hasOnlyPublicCertificateFields(resource.data);
-      allow list: if isStaff()
-        || (request.query.limit != null
-          && request.query.limit <= 1);
+      allow get, list: if isStaff();
       allow create, update: if isStaff()
         && hasOnlyPublicCertificateFields(request.resource.data);
       allow delete: if isStaff();

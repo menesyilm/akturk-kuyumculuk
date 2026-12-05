@@ -232,12 +232,8 @@ requireExactAllows(
   certificateBlock,
   [
     {
-      operations: ["get"],
-      condition: "isStaff() || hasOnlyPublicCertificateFields(resource.data)",
-    },
-    {
-      operations: ["list"],
-      condition: "isStaff() || (request.query.limit != null && request.query.limit <= 1)",
+      operations: ["get", "list"],
+      condition: "isStaff()",
     },
     {
       operations: ["create", "update"],
