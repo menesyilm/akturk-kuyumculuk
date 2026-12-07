@@ -1,5 +1,4 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import AdminAddProduct from '@/app/admin/urun-ekle/page';
 import EditProduct from '@/app/admin/urun-duzenle/[id]/page';
 
@@ -8,6 +7,7 @@ const mockUser = { uid: 'fixture-user' };
 const mockRouter = { push: jest.fn() };
 const mockGetDoc = jest.fn();
 const mockUpdateDoc = jest.fn();
+const mockUploadProductImage = jest.fn();
 const mockSet = jest.fn();
 const mockTransaction = jest.fn((_: unknown, run: (transaction: { get: jest.Mock; set: jest.Mock }) => unknown) => (
   run({ get: jest.fn(async () => ({ exists: () => false })), set: mockSet })
@@ -23,15 +23,13 @@ jest.mock('firebase/firestore', () => ({
   runTransaction: (db: unknown, run: Parameters<typeof mockTransaction>[1]) => mockTransaction(db, run),
   Timestamp: { now: () => 'fixture-timestamp' },
 }));
-jest.mock('next-cloudinary', () => ({
-  CldUploadWidget: ({ onSuccess, children }: {
-    onSuccess: (response: { info: { secure_url: string } }) => void;
-    children: (args: { open: () => void }) => ReactNode;
-  }) => children({ open: () => onSuccess({ info: { secure_url: mockPrimary } }) }),
+jest.mock('@/lib/productImageUpload', () => ({
+  uploadProductImage: (...args: unknown[]) => mockUploadProductImage(...args),
 }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUploadProductImage.mockResolvedValue(mockPrimary);
   mockGetDoc.mockResolvedValue({
     exists: () => true,
     data: () => ({ name: 'Önceki Hasır', productCode: 'AKT-BLK-001', category: 'bileklik',
@@ -45,7 +43,11 @@ test('creates a code-only necklace with a primary photo and no second photo', as
   render(<AdminAddProduct />);
   expect(screen.queryByRole('textbox', { name: 'Ürün Adı' })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Kategori *'), { target: { value: 'kolye' } });
-  fireEvent.click(screen.getByRole('button', { name: '1. Görseli Yükle' }));
+  const photo = new File(['photo'], 'product.jpg', { type: 'image/jpeg' });
+  fireEvent.change(screen.getByLabelText('1. Görseli Yükle'), { target: { files: [photo] } });
+  expect(screen.getByRole('button', { name: /Ürünü Ekle|Ürün Ekle/i })).toBeDisabled();
+  expect(await screen.findByText('İlk görsel yüklendi.')).toBeInTheDocument();
+  expect(mockUploadProductImage).toHaveBeenCalledWith(photo, mockUser, expect.any(AbortSignal));
   fireEvent.click(screen.getByRole('button', { name: /Ürünü Ekle|Ürün Ekle/i }));
 
   expect(await screen.findByText(/AKT-KLY-[A-Z2-9]{8} katalogda kaydedildi/)).toBeInTheDocument();
