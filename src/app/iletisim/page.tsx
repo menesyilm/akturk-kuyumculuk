@@ -1,4 +1,5 @@
 import { Clock, Mail, MapPin, MessageCircle, Navigation, Phone } from 'lucide-react';
+import { whatsappOrderUrl } from '@/lib/whatsappOrder';
 
 const contactRows = [
   { icon: MapPin, label: 'Adres', content: 'Kemerkaya Mah. Kunduracılar Cad. Çarşı Sok. Çarşı Han Kat: 2, Ortahisar / Trabzon' },
@@ -38,9 +39,9 @@ export default function IletisimPage() {
               })}
             </div>
 
-            <div className="mt-8 grid grid-cols-2 gap-3">
-              <a href="https://wa.me/905312831934" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center justify-center gap-3 bg-[#0a1714] px-5 py-3 text-[0.63rem] font-bold uppercase tracking-[0.16em] text-white transition-colors hover:bg-[#8b6d39]">
-                <MessageCircle aria-hidden="true" className="h-4 w-4" /> WhatsApp
+            <div className="mt-8 grid gap-3 sm:grid-cols-2">
+              <a href={whatsappOrderUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center justify-center gap-2.5 bg-[#0a1714] px-3 py-3 text-center text-xs font-semibold text-white transition-colors hover:bg-[#8b6d39]">
+                <MessageCircle aria-hidden="true" className="h-4 w-4 shrink-0" /> WhatsApp Sipariş Hattı
               </a>
               <a href="https://maps.google.com/?q=Kemerkaya+Mah.+Kundurac%C4%B1lar+Cad.+%C3%87ar%C5%9F%C4%B1+Sok.+%C3%87ar%C5%9F%C4%B1+Han+Ortahisar+Trabzon" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center justify-center gap-3 border border-[#876d3e]/55 px-5 py-3 text-[0.63rem] font-bold uppercase tracking-[0.16em] text-[#6f552b]">
                 <Navigation aria-hidden="true" className="h-4 w-4" /> Yol Tarifi
