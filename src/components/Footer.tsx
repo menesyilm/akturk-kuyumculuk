@@ -1,6 +1,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { Clock, Instagram, MessageCircle } from 'lucide-react';
+import { whatsappOrderUrl } from '@/lib/whatsappOrder';
 
 const collectionLinks = [
   { label: 'Bileklik', href: '/urunler/bileklik' },
@@ -35,7 +36,7 @@ export default function Footer() {
             <p className="mt-7 max-w-md font-serif text-2xl leading-[1.35] text-white/84 sm:text-3xl">
               Trabzon hasırı. El işçiliği. Ürüne özel kayıt.
             </p>
-            <div className="mt-8 flex gap-3">
+            <div className="mt-8 flex flex-wrap gap-3">
               <a
                 href="https://www.instagram.com/akturk_kuyumculuk?utm_source=ig_web_button_share_sheet&igsh=ZDNlZDc0MzIxNw=="
                 target="_blank"
@@ -46,13 +47,13 @@ export default function Footer() {
                 <Instagram aria-hidden="true" className="h-5 w-5" />
               </a>
               <a
-                href="https://wa.me/905312831934"
+                href={whatsappOrderUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="grid h-11 w-11 place-items-center border border-white/18 text-white/70 transition-colors hover:border-[#d8ba74] hover:text-[#d8ba74]"
-                aria-label="Aktürk Kuyumculuk WhatsApp"
+                className="inline-flex min-h-11 items-center gap-2 border border-white/18 px-3 text-sm text-white/84 transition-colors hover:border-[#d8ba74] hover:text-[#d8ba74]"
               >
-                <MessageCircle aria-hidden="true" className="h-5 w-5" />
+                <MessageCircle aria-hidden="true" className="h-5 w-5 shrink-0" />
+                WhatsApp Sipariş Hattı
               </a>
             </div>
           </div>
@@ -91,7 +92,7 @@ export default function Footer() {
 
         <div className="flex flex-col gap-3 pt-7 text-xs uppercase tracking-[0.14em] text-white/55 sm:flex-row sm:items-center sm:justify-between">
           <p>© {new Date().getFullYear()} Aktürk Kuyumculuk. Tüm hakları saklıdır.</p>
-          <p>Aktürk Kuyumculuk · Trabzon</p>
+          <p>Akturk Kuyumculuk · Trabzon</p>
         </div>
       </div>
     </footer>
