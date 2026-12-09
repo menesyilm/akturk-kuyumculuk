@@ -92,7 +92,7 @@ export default function Footer() {
 
         <div className="flex flex-col gap-3 pt-7 text-xs uppercase tracking-[0.14em] text-white/55 sm:flex-row sm:items-center sm:justify-between">
           <p>© {new Date().getFullYear()} Aktürk Kuyumculuk. Tüm hakları saklıdır.</p>
-          <p>Akturk Kuyumculuk · Trabzon</p>
+          <p>Aktürk Kuyumculuk · Trabzon</p>
         </div>
       </div>
     </footer>
